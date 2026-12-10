@@ -1,0 +1,47 @@
+name: Terminal Piano - Linux x86_64
+
+on:
+  push:
+    paths:
+      - "terminal-piano/**"
+      - ".github/workflows/terminal-piano.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install native audio dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev
+
+      - name: Compile release binary
+        working-directory: terminal-piano
+        run: cargo build --release --target x86_64-unknown-linux-gnu
+
+      - name: Package binary
+        working-directory: terminal-piano
+        run: |
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-gnu/release/terminal-piano dist/terminal-piano-linux-x86_64
+          cp README.md LICENSE dist/
+          tar -C dist -czf terminal-piano-linux-x86_64.tar.gz .
+
+      - name: Upload compiled binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-piano-linux-x86_64
+          path: terminal-piano/terminal-piano-linux-x86_64.tar.gz
+          if-no-files-found: error
