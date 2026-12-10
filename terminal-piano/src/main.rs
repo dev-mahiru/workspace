@@ -42,7 +42,7 @@ fn load_soundfont() -> Result<std::sync::Arc<SoundFont>,String> {
     Ok(std::sync::Arc::new(font))
 }
 
-fn make_synth(font:&SoundFont,rate:i32)->Result<Synthesizer,String> {
+fn make_synth(font:&std::sync::Arc<SoundFont>,rate:i32)->Result<Synthesizer,String> {
     let mut settings=SynthesizerSettings::new(rate);
     settings.maximum_polyphony=128;
     settings.enable_reverb_and_chorus=true;
