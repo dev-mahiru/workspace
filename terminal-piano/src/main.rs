@@ -95,7 +95,7 @@ fn audio(font:std::sync::Arc<SoundFont>)->Result<(cpal::Stream,SyncSender<AudioC
     Ok((stream,tx))
 }
 
-fn self_test(font:&SoundFont)->Result<(),String> {
+fn self_test(font:&std::sync::Arc<SoundFont>)->Result<(),String> {
     let mut synth=make_synth(font,44_100)?;
     synth.note_on(0,60,100); synth.note_on(0,64,100); synth.note_on(0,67,100);
     let mut left=vec![0.0_f32;11_025]; let mut right=vec![0.0_f32;11_025];
