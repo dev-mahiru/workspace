@@ -1,0 +1,11 @@
+[package]
+name = "terminal-piano"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal virtual piano with MIDI playback, falling-note view, recording and looping"
+license = "MIT"
+
+[dependencies]
+crossterm = "0.27"
+cpal = "0.15"
+midly = "0.5"
