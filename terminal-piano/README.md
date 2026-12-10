@@ -6,6 +6,8 @@ A terminal-based virtual piano written in Rust. The sound engine uses **RustySyn
 
 - Sample-based acoustic piano timbre from a real SoundFont, not generated sine/triangle oscillators.
 - Polyphonic chords with up to 128 synthesizer voices, stereo rendering, reverb and chorus.
+- Tap-to-play input: one key press triggers a note immediately; no key hold is needed. Live notes use a short 160 ms gate, then the sampled piano's natural release/reverb tail continues.
+- Autorepeat filtering prevents a held computer key from retriggering rapidly.
 - Live terminal keyboard: active/recently pressed notes are highlighted in green.
 - Falling-note Water Drop view for upcoming MIDI note events.
 - Standard MIDI playback, tempo adjustment and loop mode.
@@ -63,7 +65,7 @@ The SoundFont can also be stored elsewhere by setting `TERMINAL_PIANO_SF2=/path/
 
 | Key | Action |
 |---|---|
-| `Z S X D C V G B H N J M , K . ; /` | Play notes |
+| `Z S X D C V G B H N J M , K . ; /` | Tap to play notes (no hold) |
 | `+` / `-` | Shift octave |
 | `P` | Play / pause MIDI |
 | `Space` | Stop MIDI |
