@@ -1,37 +1,63 @@
-# terminal-piano
+# Terminal Piano
 
-A terminal-based virtual piano written in Rust. It synthesizes audio locally and provides MIDI playback, a falling-note (water-drop) view, looping, and MIDI recording.
+A terminal-based virtual piano written in Rust. The sound engine uses **RustySynth** and the **GeneralUser GS** SoundFont, including its sampled acoustic grand piano preset (GM program 0).
 
 ## Features
 
-- Realtime terminal piano keyboard (Z/S/X/D... layout), octave shift, and simple synthesized tone.
-- Load Standard MIDI Files (`.mid` / `.midi`) from the command line or with `O` inside the app.
-- Water-drop visualization of upcoming MIDI note-on events.
-- Playback speed control (50%–200%), play/pause, stop, and loop.
-- Record keyboard performances and save them as `recording.mid`.
+- Sample-based acoustic piano timbre from a real SoundFont, not generated sine/triangle oscillators.
+- Polyphonic chords with up to 128 synthesizer voices, stereo rendering, reverb and chorus.
+- Live terminal keyboard: active/recently pressed notes are highlighted in green.
+- Falling-note Water Drop view for upcoming MIDI note events.
+- Standard MIDI playback, tempo adjustment and loop mode.
+- Record keyboard performances and export to `recording.mid`.
+- Octave shifting and 17-note computer-keyboard layout.
 
-The built-in sound is a lightweight synthesized piano-like tone, not a sampled acoustic piano. MIDI SMPTE timing is not currently supported; standard PPQ MIDI files are supported. Audio output uses the default system output device through CPAL/ALSA.
+## Required audio asset
 
-## Linux x86_64 build
+The application expects `GeneralUser-GS.sf2` next to the executable. This is the GeneralUser GS v2.0.3 SoundFont by S. Christian Collins. Its original licence is included as `LICENSE-GENERALUSER-GS.txt`. See <https://www.schristiancollins.com/generaluser>.
 
-Prerequisites on Debian/Ubuntu:
+The build workflow downloads the pinned upstream file and checks its SHA-256 before packaging it with the executable.
+
+## Build on Linux x86_64
+
+Prerequisites (Debian/Ubuntu):
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential pkg-config libasound2-dev
+sudo apt-get install -y build-essential pkg-config libasound2-dev curl
 ```
 
-Install Rust using <https://rustup.rs>, then build:
+Install Rust stable with <https://rustup.rs>, then run:
 
 ```sh
-cargo build --release --target x86_64-unknown-linux-gnu
+./build-linux-x86_64.sh
 ```
 
-Run with an optional MIDI file:
+The script builds a release executable, validates the SoundFont, and writes `dist/terminal-piano-linux-x86_64.tar.gz`.
+
+## Run
+
+Extract the full package, then run:
 
 ```sh
-./target/x86_64-unknown-linux-gnu/release/terminal-piano ./song.mid
+tar -xzf terminal-piano-linux-x86_64.tar.gz
+chmod +x terminal-piano-linux-x86_64
+./terminal-piano-linux-x86_64
 ```
+
+Play a MIDI file:
+
+```sh
+./terminal-piano-linux-x86_64 song.mid
+```
+
+Run the sampler check without starting the terminal UI:
+
+```sh
+./terminal-piano-linux-x86_64 --self-test
+```
+
+The SoundFont can also be stored elsewhere by setting `TERMINAL_PIANO_SF2=/path/to/GeneralUser-GS.sf2`.
 
 ## Controls
 
@@ -39,15 +65,22 @@ Run with an optional MIDI file:
 |---|---|
 | `Z S X D C V G B H N J M , K . ; /` | Play notes |
 | `+` / `-` | Shift octave |
-| `P` | Start / restart MIDI playback |
-| `Space` | Stop playback and clear voices |
-| `O` | Open a MIDI file by entering its path |
-| `[` / `]` | Decrease / increase playback speed |
-| `L` | Toggle loop |
+| `P` | Play / pause MIDI |
+| `Space` | Stop MIDI |
+| `O` | Open MIDI file by path |
+| `[` / `]` | Decrease / increase tempo |
+| `L` | Toggle looping |
 | `R` | Start / stop recording |
 | `W` | Save recording to `recording.mid` |
-| `Q` | Quit |
+| `Q` / `Esc` | Quit |
 
-## Automated build
+## Notes
 
-GitHub Actions builds the Linux x86_64 binary on pushes and uploads it as an Actions artifact named `terminal-piano-linux-x86_64`.
+- The default General MIDI program (program 0 / Acoustic Grand Piano) is used for the keyboard and MIDI channels.
+- In terminals that do not send key-release events, live notes are automatically released after a short hold timeout. Terminals that provide key-release events get immediate note-off.
+- This is a sampled piano preset, not an individually recorded 88-key library such as a multi-gigabyte studio piano plugin.
+- Linux output currently requires a default audio device exposing F32 samples and ALSA development/runtime support.
+
+## SoundFont credits and licensing
+
+GeneralUser GS by S. Christian Collins. The SoundFont is redistributed under the accompanying GeneralUser GS License v2.0; consult `LICENSE-GENERALUSER-GS.txt`.
