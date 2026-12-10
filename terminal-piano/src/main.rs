@@ -120,7 +120,7 @@ fn run()->Result<(),String>{
   if recording && !playing { if let Some(origin)=record_started { play_pos=origin.elapsed().as_millis() as u64; } }
   if playing&&!midi.is_empty(){play_pos=((now-started).as_millis() as f32*tempo) as u64;
    while cursor_idx<midi.len()&&midi[cursor_idx].ms<=play_pos {let e=midi[cursor_idx];if e.on{start_voice(&synth,e.note,e.vel)}else{stop_voice(&synth,e.note)}cursor_idx+=1;}
-   let end=midi.last().unwrap().ms.max(1) as f32;
+   let end=midi.last().unwrap().ms.max(1);
    if play_pos>end {if looping{cursor_idx=0;started=Instant::now();play_pos=0;for e in &midi { stop_voice(&synth,e.note); }}else{playing=false;}}
   }
   if last_draw.elapsed()>Duration::from_millis(50){draw(&midi,play_pos,recording,looping,oct,tempo);last_draw=Instant::now();}
