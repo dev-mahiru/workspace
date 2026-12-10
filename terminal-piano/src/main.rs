@@ -17,7 +17,6 @@ enum AudioCommand {
 const SF2_FILE: &str = "GeneralUser-GS.sf2";
 const KEY_LAYOUT: [char;17] = ['z','s','x','d','c','v','g','b','h','n','j','m',',','k','.',';','/'];
 const LIVE_NOTE_GATE_MS: u64 = 160;
-const KEY_REPEAT_GUARD_MS: u64 = 180;
 
 fn soundfont_path() -> Result<PathBuf,String> {
     let mut paths=Vec::new();
@@ -218,7 +217,6 @@ fn run()->Result<(),String>{
  let mut started=Instant::now();let mut record_started:Option<Instant>=None;let mut cursor_idx=0_usize;
  let mut recorded:Vec<Recorded>=Vec::new();
  let mut active:HashMap<u8,(u64,u8,Instant)>=HashMap::new();
- let mut last_key_event:HashMap<u8,Instant>=HashMap::new();
  let mut flash:HashMap<u8,Instant>=HashMap::new();
  let mut midi_active:HashSet<(u8,u8)>=HashSet::new();
  let mut last_draw=Instant::now();let mut play_pos=0_u64;
@@ -259,13 +257,7 @@ fn run()->Result<(),String>{
 
   if event::poll(Duration::from_millis(8)).map_err(|e|e.to_string())?{
    if let Event::Key(k)=event::read().map_err(|e|e.to_string())?{
-    if k.kind==KeyEventKind::Release {
-     // A key-up only resets the autorepeat guard; note length is independent of hold.
-     if let KeyCode::Char(c)=k.code {
-      if let Some(note)=key_note(c,oct){last_key_event.remove(&note);}
-     }
-     continue;
-    }
+    if k.kind==KeyEventKind::Release { continue; }
     if k.kind==KeyEventKind::Repeat { continue; }
     match k.code{
      KeyCode::Char('q')|KeyCode::Esc=>break,
@@ -307,14 +299,15 @@ fn run()->Result<(),String>{
      },
      KeyCode::Char(c)=>{
       if let Some(note)=key_note(c,oct){
-       let is_repeat=last_key_event.get(&note)
-        .map(|last|now.duration_since(*last)<Duration::from_millis(KEY_REPEAT_GUARD_MS))
-        .unwrap_or(false);
-       last_key_event.insert(note,now);
-       if is_repeat || active.contains_key(&note) { continue; }
-
-       // One key press creates one independent sampled-piano voice. A fixed
-       // gate releases the note automatically; no key hold is needed.
+       // Every fresh press retriggers this pitch immediately, even when the
+       // previous tap's 160 ms gate is still active. Release the earlier gate
+       // first so rapid same-key taps produce distinct attacks instead of being
+       // ignored. OS autorepeat events are filtered above.
+       if let Some((start,vel,_))=active.remove(&note){
+        send_audio(&tx,AudioCommand::NoteOff{channel:0,note});
+        if recording{recorded.push(Recorded{note,vel,start,end:play_pos.max(start+80)});}
+       }
+       // One physical press creates one sampled-piano attack; no hold needed.
        send_audio(&tx,AudioCommand::NoteOn{channel:0,note,velocity:96});
        active.insert(note,(play_pos,96,now+Duration::from_millis(LIVE_NOTE_GATE_MS)));
        flash.insert(note,now+Duration::from_millis(280));
