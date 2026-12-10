@@ -16,6 +16,8 @@ enum AudioCommand {
 }
 const SF2_FILE: &str = "GeneralUser-GS.sf2";
 const KEY_LAYOUT: [char;17] = ['z','s','x','d','c','v','g','b','h','n','j','m',',','k','.',';','/'];
+const LIVE_NOTE_GATE_MS: u64 = 160;
+const KEY_REPEAT_GUARD_MS: u64 = 180;
 
 fn soundfont_path() -> Result<PathBuf,String> {
     let mut paths=Vec::new();
@@ -47,7 +49,7 @@ fn make_synth(font:&std::sync::Arc<SoundFont>,rate:i32)->Result<Synthesizer,Stri
     settings.maximum_polyphony=128;
     settings.enable_reverb_and_chorus=true;
     let mut synth=Synthesizer::new(font,&settings).map_err(|e|format!("Synth init failed: {e}"))?;
-    synth.set_master_volume(0.72);
+    synth.set_master_volume(0.50);
     Ok(synth)
 }
 
@@ -84,7 +86,7 @@ fn audio(font:std::sync::Arc<SoundFont>)->Result<(cpal::Stream,SyncSender<AudioC
                 let r=right[index]*0.82;
                 for (channel,sample) in frame.iter_mut().enumerate() {
                     let value=match channel {0=>l,1=>r,_=>(l+r)*0.5};
-                    *sample=value/(1.0+value.abs()*0.25);
+                    *sample=(value * 1.35).tanh();
                 }
             }
         },
@@ -181,7 +183,7 @@ fn draw(events:&[MidiEvent],pos:u64,recording:bool,looping:bool,oct:i8,tempo:f32
  out.push_str(&format!("║ Position {:>7} ms | Notes: {:<54} ║\n",pos,names));
  out.push_str("║ WATER DROP / MIDI — upcoming notes fall toward the keyboard                ║\n");
  for row in grid {out.push_str("║ ");for cell in row{out.push(cell);}out.push_str(" ║\n");}
- out.push_str("║ LIVE KEYBOARD — green keys are sounding / recently pressed                 ║\n");
+ out.push_str("║ TAP MODE — each press plays one short piano note; holding is not required                 ║\n");
  for row in 0..2 {
   out.push_str("║ ");
   for sem in 0..12 {
@@ -197,7 +199,7 @@ fn draw(events:&[MidiEvent],pos:u64,recording:bool,looping:bool,oct:i8,tempo:f32
   }
   out.push_str("║\n");
  }
- out.push_str("║ Keys Z S X D C V G B H N J M , K . ; / | +/- octave | [ ] tempo | Q quit   ║\n");
+ out.push_str("║ Tap Z S X D C V G B H N J M , K . ; / | +/- octave | [ ] tempo | Q quit   ║\n");
  out.push_str("║ O open MIDI | P play/pause | SPACE stop | L loop | R record | W save MIDI ║\n");
  out.push_str("╚════════════════════════════════════════════════════════════════════════════╝\n");
  let _=io::stdout().write_all(out.as_bytes());let _=io::stdout().flush();
@@ -216,6 +218,7 @@ fn run()->Result<(),String>{
  let mut started=Instant::now();let mut record_started:Option<Instant>=None;let mut cursor_idx=0_usize;
  let mut recorded:Vec<Recorded>=Vec::new();
  let mut active:HashMap<u8,(u64,u8,Instant)>=HashMap::new();
+ let mut last_key_event:HashMap<u8,Instant>=HashMap::new();
  let mut flash:HashMap<u8,Instant>=HashMap::new();
  let mut midi_active:HashSet<(u8,u8)>=HashSet::new();
  let mut last_draw=Instant::now();let mut play_pos=0_u64;
@@ -226,7 +229,7 @@ fn run()->Result<(),String>{
   let expired:Vec<u8>=active.iter().filter_map(|(n,(_,_,deadline))|(*deadline<=now).then_some(*n)).collect();
   for note in expired{
    send_audio(&tx,AudioCommand::NoteOff{channel:0,note});
-   if let Some((start,vel,_))=active.remove(&note){if recording{recorded.push(Recorded{note,vel,start,end:play_pos.max(start+80)});}}
+   if let Some((start,vel,_))=active.remove(&note){if recording{recorded.push(Recorded{note,vel,start,end:play_pos.max(start+LIVE_NOTE_GATE_MS)});}}
   }
   flash.retain(|_,until|*until>now);
 
@@ -256,15 +259,14 @@ fn run()->Result<(),String>{
 
   if event::poll(Duration::from_millis(8)).map_err(|e|e.to_string())?{
    if let Event::Key(k)=event::read().map_err(|e|e.to_string())?{
-    if k.kind==KeyEventKind::Release{
-     if let KeyCode::Char(c)=k.code{
-      if let Some(note)=key_note(c,oct){
-       send_audio(&tx,AudioCommand::NoteOff{channel:0,note});
-       if let Some((start,vel,_))=active.remove(&note){if recording{recorded.push(Recorded{note,vel,start,end:play_pos.max(start+80)});}}
-      }
+    if k.kind==KeyEventKind::Release {
+     // A key-up only resets the autorepeat guard; note length is independent of hold.
+     if let KeyCode::Char(c)=k.code {
+      if let Some(note)=key_note(c,oct){last_key_event.remove(&note);}
      }
      continue;
     }
+    if k.kind==KeyEventKind::Repeat { continue; }
     match k.code{
      KeyCode::Char('q')|KeyCode::Esc=>break,
      KeyCode::Char('r')=>{
@@ -305,11 +307,17 @@ fn run()->Result<(),String>{
      },
      KeyCode::Char(c)=>{
       if let Some(note)=key_note(c,oct){
-       if !active.contains_key(&note){
-        send_audio(&tx,AudioCommand::NoteOn{channel:0,note,velocity:104});
-        active.insert(note,(play_pos,104,now+Duration::from_millis(850)));
-       }else if let Some(entry)=active.get_mut(&note){entry.2=now+Duration::from_millis(850);}
-       flash.insert(note,now+Duration::from_millis(300));
+       let is_repeat=last_key_event.get(&note)
+        .map(|last|now.duration_since(*last)<Duration::from_millis(KEY_REPEAT_GUARD_MS))
+        .unwrap_or(false);
+       last_key_event.insert(note,now);
+       if is_repeat || active.contains_key(&note) { continue; }
+
+       // One key press creates one independent sampled-piano voice. A fixed
+       // gate releases the note automatically; no key hold is needed.
+       send_audio(&tx,AudioCommand::NoteOn{channel:0,note,velocity:96});
+       active.insert(note,(play_pos,96,now+Duration::from_millis(LIVE_NOTE_GATE_MS)));
+       flash.insert(note,now+Duration::from_millis(280));
       }
      },
      _=>{}
