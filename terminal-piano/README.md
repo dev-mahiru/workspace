@@ -6,8 +6,9 @@ A terminal-based virtual piano written in Rust. The sound engine uses **RustySyn
 
 - Sample-based acoustic piano timbre from a real SoundFont, not generated sine/triangle oscillators.
 - Polyphonic chords with up to 128 synthesizer voices, stereo rendering, reverb and chorus.
-- Tap-to-play input: one key press triggers a note immediately; no key hold is needed. Live notes use a short 160 ms gate, then the sampled piano's natural release/reverb tail continues.
-- Autorepeat filtering prevents a held computer key from retriggering rapidly.
+- Tap-to-play input: every fresh key press triggers a note immediately; no key hold is needed. Live notes use a short 160 ms gate, then the sampled piano's natural release/reverb tail continues.
+- Rapid same-key tapping is supported: each new press retriggers the note immediately, even while the previous tap's gate is active.
+- OS key-autorepeat events are filtered, so holding one computer key does not create accidental machine-gun repeats.
 - Live terminal keyboard: active/recently pressed notes are highlighted in green.
 - Falling-note Water Drop view for upcoming MIDI note events.
 - Standard MIDI playback, tempo adjustment and loop mode.
@@ -65,7 +66,7 @@ The SoundFont can also be stored elsewhere by setting `TERMINAL_PIANO_SF2=/path/
 
 | Key | Action |
 |---|---|
-| `Z S X D C V G B H N J M , K . ; /` | Tap to play notes (no hold) |
+| `Z S X D C V G B H N J M , K . ; /` | Tap repeatedly to play/retrigger notes (no hold) |
 | `+` / `-` | Shift octave |
 | `P` | Play / pause MIDI |
 | `Space` | Stop MIDI |
@@ -79,7 +80,7 @@ The SoundFont can also be stored elsewhere by setting `TERMINAL_PIANO_SF2=/path/
 ## Notes
 
 - The default General MIDI program (program 0 / Acoustic Grand Piano) is used for the keyboard and MIDI channels.
-- In terminals that do not send key-release events, live notes are automatically released after a short hold timeout. Terminals that provide key-release events get immediate note-off.
+- Each fresh press retriggers its pitch even if the preceding 160 ms gate has not expired. Terminal/OS autorepeat events are ignored; make separate taps to retrigger quickly.
 - This is a sampled piano preset, not an individually recorded 88-key library such as a multi-gigabyte studio piano plugin.
 - Linux output currently requires a default audio device exposing F32 samples and ALSA development/runtime support.
 
