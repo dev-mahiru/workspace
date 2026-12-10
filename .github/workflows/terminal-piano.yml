@@ -1,4 +1,4 @@
-name: Terminal Piano - Linux x86_64
+name: Terminal Piano - Linux x86_64 (SoundFont v2)
 
 on:
   push:
