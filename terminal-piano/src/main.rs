@@ -63,6 +63,8 @@ fn audio(font:std::sync::Arc<SoundFont>)->Result<(cpal::Stream,SyncSender<AudioC
     let channels=supported.channels() as usize;
     let mut synth=make_synth(&font,supported.sample_rate().0 as i32)?;
     let (tx,rx):(SyncSender<AudioCommand>,Receiver<AudioCommand>)=sync_channel(512);
+    let mut left=vec![0.0_f32;2048];
+    let mut right=vec![0.0_f32;2048];
     let stream=device.build_output_stream(
         &supported.into(),
         move |output:&mut [f32],_| {
@@ -74,9 +76,9 @@ fn audio(font:std::sync::Arc<SoundFont>)->Result<(cpal::Stream,SyncSender<AudioC
                 }
             }
             let frame_count=output.len()/channels.max(1);
-            let mut left=vec![0.0_f32;frame_count];
-            let mut right=vec![0.0_f32;frame_count];
-            synth.render(&mut left,&mut right);
+            left.resize(frame_count,0.0);
+            right.resize(frame_count,0.0);
+            synth.render(&mut left[..frame_count],&mut right[..frame_count]);
             for (index,frame) in output.chunks_mut(channels.max(1)).enumerate() {
                 let l=left[index]*0.82;
                 let r=right[index]*0.82;
@@ -206,9 +208,8 @@ fn run()->Result<(),String>{
  let args:Vec<String>=env::args().collect();
  let font=load_soundfont()?;
  if args.iter().any(|arg|arg=="--self-test"){return self_test(&font);}
- let mut midi_path=args.get(1).cloned();
  let (stream,tx)=audio(font)?;
- let mut midi=Vec::new();if let Some(path)=midi_path.as_deref(){midi=load_midi(path)?;}
+ let mut midi=Vec::new();if let Some(path)=args.get(1){midi=load_midi(path)?;}
  terminal::enable_raw_mode().map_err(|e|e.to_string())?;
  execute!(io::stdout(),terminal::EnterAlternateScreen,cursor::Hide).map_err(|e|e.to_string())?;
  let mut oct=0_i8;let mut tempo=1.0_f32;let mut recording=false;let mut looping=false;let mut playing=false;
@@ -298,7 +299,7 @@ fn run()->Result<(),String>{
       let _=terminal::enable_raw_mode();execute!(io::stdout(),terminal::EnterAlternateScreen,cursor::Hide).ok();
       let path=path.trim();
       if !path.is_empty(){match load_midi(path){
-       Ok(events)=>{midi=events;midi_path=Some(path.to_string());playing=false;cursor_idx=0;play_pos=0;midi_active.clear();send_audio(&tx,AudioCommand::AllNotesOff);}
+       Ok(events)=>{midi=events;playing=false;cursor_idx=0;play_pos=0;midi_active.clear();send_audio(&tx,AudioCommand::AllNotesOff);}
        Err(err)=>eprintln!("{err}")
       }}
      },
