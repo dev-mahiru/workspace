@@ -88,9 +88,9 @@ const APP_CSS: &str = r#"
 .right-rail {
     background: #191622;
     border-left: 1px solid #302a3b;
-    padding: 6px 4px;
-    min-width: 104px;
-    max-width: 104px;
+    padding: 8px 7px;
+    min-width: 176px;
+    max-width: 176px;
 }
 .rail-heading {
     color: #8f879d;
