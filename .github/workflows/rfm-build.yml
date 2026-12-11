@@ -1,0 +1,45 @@
+name: RFM Linux build
+
+on:
+  push:
+    branches:
+      - build/rfm-gtk4
+    paths:
+      - "rfm/**"
+      - ".github/workflows/rfm-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    name: Build Linux x86_64 binary
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install GTK4 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        working-directory: rfm
+        run: cargo build --release
+
+      - name: Verify binary
+        run: |
+          file rfm/target/release/rfm
+          ldd rfm/target/release/rfm
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rfm-linux-x86_64
+          path: rfm/target/release/rfm
+          if-no-files-found: error
+          retention-days: 30
