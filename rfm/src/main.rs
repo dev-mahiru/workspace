@@ -64,9 +64,9 @@ const APP_CSS: &str = r#"
     color: #eee7f2;
     border: 1px solid transparent;
     border-radius: 12px;
-    padding: 10px 5px 8px 5px;
-    min-width: 82px;
-    min-height: 104px;
+    padding: 13px 7px 10px 7px;
+    min-width: 108px;
+    min-height: 146px;
 }
 .file-card:hover {
     background: #282235;
@@ -83,28 +83,29 @@ const APP_CSS: &str = r#"
 }
 .file-name {
     color: #eee7f2;
-    font-size: 11px;
+    font-size: 12px;
 }
 .right-rail {
     background: #191622;
     border-left: 1px solid #302a3b;
-    padding: 10px 8px;
-    min-width: 142px;
+    padding: 6px 4px;
+    min-width: 104px;
+    max-width: 104px;
 }
 .rail-heading {
     color: #8f879d;
-    font-size: 9px;
+    font-size: 8px;
     font-weight: 800;
-    letter-spacing: 1px;
-    padding: 7px 6px 4px 6px;
+    letter-spacing: 0.7px;
+    padding: 5px 4px 3px 4px;
 }
 .rail-button {
     background: transparent;
     color: #d9d0e1;
     border: 0;
-    border-radius: 8px;
-    padding: 7px 8px;
-    min-height: 20px;
+    border-radius: 7px;
+    padding: 4px 5px;
+    min-height: 18px;
 }
 .rail-button:hover {
     background: #2b2537;
@@ -114,7 +115,7 @@ const APP_CSS: &str = r#"
     color: #c5b8d1;
 }
 .rail-button label {
-    font-size: 11px;
+    font-size: 9px;
 }
 .rail-action {
     background: #282235;
@@ -130,7 +131,7 @@ const APP_CSS: &str = r#"
     color: #91899a;
     background: #15131d;
     border-top: 1px solid #2d2737;
-    padding: 7px 14px;
+    padding: 6px 10px;
     font-size: 10px;
 }
 "#;
@@ -288,12 +289,12 @@ fn populate_grid(
         content.set_valign(gtk::Align::Center);
 
         let image = Image::from_icon_name(file_icon(is_dir, &item_path));
-        image.set_pixel_size(if is_dir { 58 } else { 48 });
+        image.set_pixel_size(if is_dir { 84 } else { 68 });
         image.add_css_class(if is_dir { "folder-icon" } else { "document-icon" });
 
         let filename = Label::new(Some(&name));
         filename.add_css_class("file-name");
-        filename.set_max_width_chars(15);
+        filename.set_max_width_chars(18);
         filename.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         filename.set_xalign(0.5);
 
@@ -325,7 +326,7 @@ fn rail_button(icon_name: &str, title: &str) -> Button {
 
     let row = GtkBox::new(Orientation::Horizontal, 8);
     let icon = Image::from_icon_name(icon_name);
-    icon.set_pixel_size(15);
+    icon.set_pixel_size(12);
     let label = Label::new(Some(title));
     label.set_xalign(0.0);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -369,8 +370,8 @@ fn build_ui(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("RFM — File Manager")
-        .default_width(1040)
-        .default_height(680)
+        .default_width(1160)
+        .default_height(740)
         .build();
 
     let shell = GtkBox::new(Orientation::Horizontal, 0);
@@ -431,9 +432,9 @@ fn build_ui(app: &Application) {
     grid.set_selection_mode(SelectionMode::None);
     grid.set_homogeneous(true);
     grid.set_min_children_per_line(3);
-    grid.set_max_children_per_line(8);
-    grid.set_row_spacing(7);
-    grid.set_column_spacing(7);
+    grid.set_max_children_per_line(7);
+    grid.set_row_spacing(12);
+    grid.set_column_spacing(12);
     grid.set_activate_on_single_click(false);
 
     let scroller = ScrolledWindow::builder()
@@ -524,8 +525,8 @@ fn build_ui(app: &Application) {
     }
 
     let rail_separator = gtk::Separator::new(Orientation::Horizontal);
-    rail_separator.set_margin_top(8);
-    rail_separator.set_margin_bottom(5);
+    rail_separator.set_margin_top(5);
+    rail_separator.set_margin_bottom(3);
     rail.append(&rail_separator);
 
     let tools_heading = Label::new(Some("VIEW"));
