@@ -191,7 +191,7 @@ fn save_settings(settings: &AppSettings) {
         }
     }
     let content = format!(
-        "sidebar_width={}\\nfont_size={}\\n",
+        "sidebar_width={}\nfont_size={}\n",
         settings.sidebar_width, settings.font_size
     );
     let temporary = path.with_extension("conf.tmp");
@@ -203,7 +203,7 @@ fn save_settings(settings: &AppSettings) {
 fn apply_font_size(provider: &gtk::CssProvider, font_size: i32) {
     let font_size = font_size.clamp(9, 22);
     let extra = format!(
-        "\\n.file-name, .rail-button label, .toolbar-button, .location-entry, .statusbar {{ font-size: {font_size}px; }}\\n.section-title {{ font-size: {}px; }}\\n.brand {{ font-size: {}px; }}\\n.muted {{ font-size: {}px; }}\\n.rail-heading {{ font-size: {}px; }}",
+        "\n.file-name, .rail-button label, .toolbar-button, .location-entry, .statusbar {{ font-size: {font_size}px; }}\n.section-title {{ font-size: {}px; }}\n.brand {{ font-size: {}px; }}\n.muted {{ font-size: {}px; }}\n.rail-heading {{ font-size: {}px; }}",
         font_size + 3,
         font_size + 5,
         (font_size - 1).max(8),
@@ -674,7 +674,7 @@ fn build_ui(app: &Application) {
         paned.connect_notify_local(Some("position"), move |pane, _| {
             let available = pane.width();
             if available > 0 {
-                let width = (available - pane.position()).clamp(88, 260);
+                let width = (available - pane.position() - 7).clamp(88, 260);
                 let mut config = settings.borrow_mut();
                 if config.sidebar_width != width {
                     config.sidebar_width = width;
