@@ -2,7 +2,7 @@ use gtk::gio;
 use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, Box as GtkBox, Button, Entry, FlowBox, Image, Label,
-    Orientation, ScrolledWindow, SelectionMode,
+    Orientation, Paned, ScrolledWindow, SelectionMode,
 };
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -89,8 +89,15 @@ const APP_CSS: &str = r#"
     background: #191622;
     border-left: 1px solid #302a3b;
     padding: 7px 6px;
-    min-width: 148px;
-    max-width: 148px;
+    min-width: 88px;
+    max-width: 260px;
+}
+ .sidebar-splitter separator {
+    min-width: 7px;
+    background: #302a3b;
+}
+.sidebar-splitter separator:hover {
+    background: #ff72c6;
 }
 .rail-heading {
     color: #8f879d;
@@ -136,7 +143,76 @@ const APP_CSS: &str = r#"
 }
 "#;
 
-fn install_css() {
+
+#[derive(Clone, Copy)]
+struct AppSettings {
+    sidebar_width: i32,
+    font_size: i32,
+}
+
+fn settings_path() -> PathBuf {
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"));
+    root.join("rfm").join("settings.conf")
+}
+
+fn load_settings() -> AppSettings {
+    let mut settings = AppSettings {
+        sidebar_width: 112,
+        font_size: 12,
+    };
+    if let Ok(contents) = fs::read_to_string(settings_path()) {
+        for line in contents.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            match key.trim() {
+                "sidebar_width" => {
+                    if let Ok(value) = value.trim().parse::<i32>() {
+                        settings.sidebar_width = value.clamp(88, 260);
+                    }
+                }
+                "font_size" => {
+                    if let Ok(value) = value.trim().parse::<i32>() {
+                        settings.font_size = value.clamp(9, 22);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    settings
+}
+
+fn save_settings(settings: &AppSettings) {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    let content = format!(
+        "sidebar_width={}\\nfont_size={}\\n",
+        settings.sidebar_width, settings.font_size
+    );
+    let temporary = path.with_extension("conf.tmp");
+    if fs::write(&temporary, content).is_ok() {
+        let _ = fs::rename(temporary, path);
+    }
+}
+
+fn apply_font_size(provider: &gtk::CssProvider, font_size: i32) {
+    let font_size = font_size.clamp(9, 22);
+    let extra = format!(
+        "\\n.file-name, .rail-button label, .toolbar-button, .location-entry, .statusbar {{ font-size: {font_size}px; }}\\n.section-title {{ font-size: {}px; }}\\n.brand {{ font-size: {}px; }}\\n.muted {{ font-size: {}px; }}\\n.rail-heading {{ font-size: {}px; }}",
+        font_size + 3,
+        font_size + 5,
+        (font_size - 1).max(8),
+        (font_size - 3).max(8),
+    );
+    provider.load_from_data(&format!("{APP_CSS}{extra}"));
+}
+
+fn install_css() -> gtk::CssProvider {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(APP_CSS);
     if let Some(display) = gtk::gdk::Display::default() {
@@ -146,6 +222,7 @@ fn install_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+    provider
 }
 
 fn home_dir() -> PathBuf {
@@ -361,7 +438,9 @@ fn add_place_button(
 }
 
 fn build_ui(app: &Application) {
-    install_css();
+    let css_provider = install_css();
+    let settings = Rc::new(RefCell::new(load_settings()));
+    apply_font_size(&css_provider, settings.borrow().font_size);
 
     let initial_path = home_dir();
     let current_path = Rc::new(RefCell::new(initial_path));
@@ -402,11 +481,20 @@ fn build_ui(app: &Application) {
     let new_folder_button = Button::with_label("+ Folder");
     new_folder_button.add_css_class("toolbar-button");
 
+    let font_down_button = Button::with_label("A−");
+    font_down_button.add_css_class("toolbar-button");
+    font_down_button.set_tooltip_text(Some("Decrease font size"));
+    let font_up_button = Button::with_label("A+");
+    font_up_button.add_css_class("toolbar-button");
+    font_up_button.set_tooltip_text(Some("Increase font size"));
+
     topbar.append(&brand);
     topbar.append(&parent_button);
     topbar.append(&refresh_button);
     topbar.append(&location);
     topbar.append(&new_folder_button);
+    topbar.append(&font_down_button);
+    topbar.append(&font_up_button);
     main.append(&topbar);
 
     let content_header = GtkBox::new(Orientation::Horizontal, 8);
@@ -564,9 +652,59 @@ fn build_ui(app: &Application) {
     rail_footer.set_xalign(0.5);
     rail.append(&rail_footer);
 
-    shell.append(&main);
-    shell.append(&rail);
+    // Drag the separator to resize the places rail. GTK keeps the end pane fixed
+    // when the window changes size; the selected width is persisted in config.
+    let paned = Paned::new(Orientation::Horizontal);
+    paned.add_css_class("sidebar-splitter");
+    paned.set_wide_handle(true);
+    paned.set_resize_start_child(true);
+    paned.set_shrink_start_child(false);
+    paned.set_resize_end_child(false);
+    paned.set_shrink_end_child(false);
+    paned.set_start_child(Some(&main));
+    paned.set_end_child(Some(&rail));
+    paned.set_position((1160 - settings.borrow().sidebar_width - 7).max(0));
+    paned.set_hexpand(true);
+    paned.set_vexpand(true);
+    shell.append(&paned);
     window.set_child(Some(&shell));
+
+    {
+        let settings = settings.clone();
+        paned.connect_notify_local(Some("position"), move |pane, _| {
+            let available = pane.width();
+            if available > 0 {
+                let width = (available - pane.position()).clamp(88, 260);
+                let mut config = settings.borrow_mut();
+                if config.sidebar_width != width {
+                    config.sidebar_width = width;
+                    save_settings(&config);
+                }
+            }
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let provider = css_provider.clone();
+        font_down_button.connect_clicked(move |_| {
+            let mut config = settings.borrow_mut();
+            config.font_size = (config.font_size - 1).clamp(9, 22);
+            apply_font_size(&provider, config.font_size);
+            save_settings(&config);
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let provider = css_provider.clone();
+        font_up_button.connect_clicked(move |_| {
+            let mut config = settings.borrow_mut();
+            config.font_size = (config.font_size + 1).clamp(9, 22);
+            apply_font_size(&provider, config.font_size);
+            save_settings(&config);
+        });
+    }
 
     {
         let current_path = current_path.clone();
