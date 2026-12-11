@@ -77,11 +77,12 @@ fn refresh_list(list: &ListBox, path: &Path, show_hidden: bool, status: &Label) 
         filename.set_hexpand(true);
         filename.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
-        let details = Label::new(Some(if is_dir {
+        let details_text = if is_dir {
             "Folder".to_string()
         } else {
             format_size(size)
-        }));
+        };
+        let details = Label::new(Some(&details_text));
         details.add_css_class("dim-label");
 
         line.append(&kind);
