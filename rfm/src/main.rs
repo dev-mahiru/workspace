@@ -88,13 +88,13 @@ const APP_CSS: &str = r#"
 .right-rail {
     background: #191622;
     border-left: 1px solid #302a3b;
-    padding: 8px 7px;
-    min-width: 176px;
-    max-width: 176px;
+    padding: 7px 6px;
+    min-width: 148px;
+    max-width: 148px;
 }
 .rail-heading {
     color: #8f879d;
-    font-size: 8px;
+    font-size: 9px;
     font-weight: 800;
     letter-spacing: 0.7px;
     padding: 5px 4px 3px 4px;
@@ -115,7 +115,7 @@ const APP_CSS: &str = r#"
     color: #c5b8d1;
 }
 .rail-button label {
-    font-size: 9px;
+    font-size: 12px;
 }
 .rail-action {
     background: #282235;
@@ -326,7 +326,7 @@ fn rail_button(icon_name: &str, title: &str) -> Button {
 
     let row = GtkBox::new(Orientation::Horizontal, 8);
     let icon = Image::from_icon_name(icon_name);
-    icon.set_pixel_size(12);
+    icon.set_pixel_size(14);
     let label = Label::new(Some(title));
     label.set_xalign(0.0);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
