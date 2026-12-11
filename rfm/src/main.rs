@@ -304,7 +304,7 @@ fn populate_grid(
             open_path(&target, &current_path, &refresh_view, &status);
         });
 
-        grid.append(&card);
+        grid.insert(&card, -1);
     }
 
     status.set_text(&format!(
