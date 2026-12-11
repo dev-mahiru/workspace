@@ -357,7 +357,7 @@ fn add_place_button(
 fn build_ui(app: &Application) {
     install_css();
 
-    let initial_path = std::env::current_dir().unwrap_or_else(|_| home_dir());
+    let initial_path = home_dir();
     let current_path = Rc::new(RefCell::new(initial_path));
     let show_hidden = Rc::new(Cell::new(false));
 
@@ -459,64 +459,34 @@ fn build_ui(app: &Application) {
     rail.append(&places_heading);
 
     let home = home_dir();
+    let refresh_holder: Rc<RefCell<Option<Rc<dyn Fn()>>>> =
+        Rc::new(RefCell::new(None));
     let refresh_view: Rc<dyn Fn()> = {
         let current_path = current_path.clone();
         let show_hidden = show_hidden.clone();
         let grid = grid.clone();
         let status = status.clone();
         let location = location.clone();
-        let rail = rail.clone();
+        let refresh_holder = refresh_holder.clone();
         Rc::new(move || {
             let path = current_path.borrow().clone();
             location.set_text(&path.to_string_lossy());
+            let callback = refresh_holder
+                .borrow()
+                .as_ref()
+                .expect("refresh callback is initialized before use")
+                .clone();
             populate_grid(
                 &grid,
                 &path,
                 show_hidden.get(),
                 &status,
                 current_path.clone(),
-                Rc::new({
-                    let current_path = current_path.clone();
-                    let show_hidden = show_hidden.clone();
-                    let grid = grid.clone();
-                    let status = status.clone();
-                    let location = location.clone();
-                    let rail = rail.clone();
-                    move || {
-                        let current = current_path.borrow().clone();
-                        location.set_text(&current.to_string_lossy());
-                        populate_grid(
-                            &grid,
-                            &current,
-                            show_hidden.get(),
-                            &status,
-                            current_path.clone(),
-                            Rc::new({
-                                let current_path = current_path.clone();
-                                let show_hidden = show_hidden.clone();
-                                let grid = grid.clone();
-                                let status = status.clone();
-                                let location = location.clone();
-                                let _rail = rail.clone();
-                                move || {
-                                    let current = current_path.borrow().clone();
-                                    location.set_text(&current.to_string_lossy());
-                                    populate_grid(
-                                        &grid,
-                                        &current,
-                                        show_hidden.get(),
-                                        &status,
-                                        current_path.clone(),
-                                        Rc::new(|| {}),
-                                    );
-                                }
-                            }),
-                        );
-                    }
-                }),
+                callback,
             );
         })
     };
+    *refresh_holder.borrow_mut() = Some(refresh_view.clone());
 
     // The right rail intentionally stays narrow: it acts as a compact places strip.
     add_place_button(
@@ -558,18 +528,15 @@ fn build_ui(app: &Application) {
     tools_heading.set_xalign(0.0);
     rail.append(&tools_heading);
 
-    let hidden_button = rail_button("view-reveal", "Hidden files");
+    let hidden_button = Button::with_label("◉  Hidden files");
+    hidden_button.add_css_class("rail-button");
     {
         let show_hidden = show_hidden.clone();
         let refresh_view = refresh_view.clone();
         hidden_button.connect_clicked(move |button| {
             let next = !show_hidden.get();
             show_hidden.set(next);
-            if let Some(row) = button.child().and_downcast::<GtkBox>() {
-                if let Some(label) = row.last_child().and_downcast::<Label>() {
-                    label.set_text(if next { "Hide hidden" } else { "Hidden files" });
-                }
-            }
+            button.set_label(if next { "◉  Hide hidden" } else { "◉  Hidden files" });
             refresh_view();
         });
     }
