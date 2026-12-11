@@ -272,10 +272,15 @@ fn populate_grid(
         let card = Button::new();
         card.add_css_class("file-card");
         card.set_has_frame(false);
+        let item_detail = if is_dir {
+            "Folder".to_string()
+        } else {
+            format_size(size)
+        };
         card.set_tooltip_text(Some(&format!(
             "{} · {}",
             item_path.display(),
-            if is_dir { "Folder" } else { &format_size(size) }
+            item_detail
         )));
 
         let content = GtkBox::new(Orientation::Vertical, 7);
