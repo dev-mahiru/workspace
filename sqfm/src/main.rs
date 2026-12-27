@@ -94,7 +94,7 @@ paned > separator:hover { background-color: #53535e; }
 .place-button.on label, .place-button.on image { color: #3584e4; }
 .detail-panel { background-color: #1c1c20; border: 1px solid #232329; padding: 8px; }
 .sidebar-bottom-title { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 4px 2px; }
-.sidebar-bottom-separator { background-color: #232329; min-width: 0.5px; }
+.sidebar-bottom-separator { background-color: #383840; min-width: 1px; }
 .detail-title { color: #f4f4f6; font-weight: 600; }
 .detail-meta { color: #8e8e99; font-size: 8pt; }
 .detail-preview-image { background-color: #131315; border: 1px solid #232329; }
@@ -2063,21 +2063,24 @@ fn build(app: &gtk::Application) {
     main.append(&statusbar);
 
     // Right-side Places panel, sized like a compact conversation sidebar.
-    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    let sidebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     sidebar.add_css_class("sidebar");
     // Keep the same compact startup width as the previous build.
     sidebar.set_size_request(236, -1);
     sidebar.set_hexpand(false);
+    let places_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    places_column.set_hexpand(true);
+    places_column.set_vexpand(true);
 
     let title = gtk::Label::new(Some("Places"));
     title.set_xalign(0.0);
     title.add_css_class("sidebar-title");
-    sidebar.append(&title);
+    places_column.append(&title);
 
     let favorites_title = gtk::Label::new(Some("FAVORITES"));
     favorites_title.set_xalign(0.0);
     favorites_title.add_css_class("section-label");
-    sidebar.append(&favorites_title);
+    places_column.append(&favorites_title);
 
     use glib::{user_special_dir as xdg, UserDirectory as U};
     let trash_dir = trash_files_dir();
@@ -2094,31 +2097,67 @@ fn build(app: &gtk::Application) {
     ];
 
     let favorites_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    sidebar.append(&favorites_box);
+    places_column.append(&favorites_box);
+    let defaults: Vec<(PathBuf, String, String)> = wanted.into_iter()
+        .filter_map(|(path, icon, caption)| {
+            path.map(|path| (path, icon.to_string(), caption.to_string()))
+        })
+        .collect();
+
+    // A v2 file is the complete Places list, including explicit removals of built-ins.
+    // When absent, preserve custom favorites saved by the previous version.
+    let initial_favorites: Vec<(PathBuf, String, String)> = if let Some(saved) = read_favorites() {
+        saved.into_iter().map(|path| {
+            let known = defaults.iter().find(|(default, _, _)| default == &path);
+            let (icon, caption) = known
+                .map(|(_, icon, caption)| (icon.clone(), caption.clone()))
+                .unwrap_or_else(|| {
+                    let caption = path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| path.display().to_string());
+                    ("folder-symbolic".to_string(), caption)
+                });
+            (path, icon, caption)
+        }).filter(|(path, _, _)| path.is_dir()).collect()
+    } else {
+        let mut initial = defaults;
+        for path in read_legacy_favorites() {
+            if initial.iter().any(|(saved, _, _)| saved == &path) {
+                continue;
+            }
+            let caption = path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| path.display().to_string());
+            initial.push((path, "folder-symbolic".to_string(), caption));
+        }
+        initial
+    };
+
     let mut places = Vec::new();
-    for (p, icon, caption) in wanted {
-        let Some(p) = p else { continue };
-        let b = sidebar_button(icon, caption, &p.to_string_lossy());
-        favorites_box.append(&b);
-        places.push((p, b));
+    for (path, icon, caption) in initial_favorites {
+        let button = sidebar_button(&icon, &caption, &path.to_string_lossy());
+        favorites_box.append(&button);
+        places.push((path, button));
     }
 
     let favorites_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
     favorites_separator.add_css_class("favorites-separator");
-    sidebar.append(&favorites_separator);
+    places_column.append(&favorites_separator);
     let devices_title = gtk::Label::new(Some("DEVICES"));
     devices_title.set_xalign(0.0);
     devices_title.add_css_class("section-label");
-    sidebar.append(&devices_title);
+    places_column.append(&devices_title);
 
     let usb = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    sidebar.append(&usb);
+    places_column.append(&usb);
 
     let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     spacer.set_vexpand(true);
-    sidebar.append(&spacer);
+    places_column.append(&spacer);
 
-    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    places_column.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     let preview_icon = gtk::Image::new();
     preview_icon.set_pixel_size(96);
@@ -2161,6 +2200,8 @@ fn build(app: &gtk::Application) {
     details_title.add_css_class("section-label");
     details_column.append(&details_title);
     details_column.append(&detail_panel);
+    places_column.append(&details_column);
+    sidebar.append(&places_column);
 
     // Keep compact icon-sized Action Center buttons anchored to the bottom.
     let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -2188,17 +2229,16 @@ fn build(app: &gtk::Application) {
     actions_column.set_valign(gtk::Align::Fill);
     actions_column.append(&action_group);
 
-    // Details and Action Center share the same bottom row, side by side.
-    let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    bottom_row.set_hexpand(true);
-    // Give the Action Center zero horizontal inset, matching the sidebar's zero bottom padding.
-    bottom_row.set_margin_end(-8);
-    bottom_row.append(&details_column);
-    let bottom_divider = gtk::Separator::new(gtk::Orientation::Vertical);
-    bottom_divider.add_css_class("sidebar-bottom-separator");
-    bottom_row.append(&bottom_divider);
-    bottom_row.append(&actions_column);
-    sidebar.append(&bottom_row);
+    // Full-height vertical divider between Places/Details and the Action Center.
+    let action_divider = gtk::Separator::new(gtk::Orientation::Vertical);
+    action_divider.add_css_class("sidebar-bottom-separator");
+    action_divider.set_vexpand(true);
+    action_divider.set_margin_top(-8);
+    sidebar.append(&action_divider);
+
+    // Preserve the previous flush-right alignment for the icon-sized action buttons.
+    actions_column.set_margin_end(-8);
+    sidebar.append(&actions_column);
 
     // Keep sidebar visibility changes immediate; no reveal animation.
     let sidebar_revealer = gtk::Revealer::new();
@@ -2246,6 +2286,10 @@ fn build(app: &gtk::Application) {
         .child(&paned)
         .build();
 
+    let initial_favorite_paths: Vec<PathBuf> = places.iter()
+        .map(|(path, _)| path.clone())
+        .collect();
+
     let fm = Rc::new(Fm {
         win: win.clone(),
         css: css.clone(),
@@ -2261,7 +2305,7 @@ fn build(app: &gtk::Application) {
         status,
         places: RefCell::new(places),
         favorites_box: favorites_box.clone(),
-        favorites: RefCell::new(Vec::new()),
+        favorites: RefCell::new(initial_favorite_paths),
         load_generation: Cell::new(0),
         usb,
         area: area.clone(),
@@ -2278,19 +2322,20 @@ fn build(app: &gtk::Application) {
         busy: Cell::new(false),
     });
 
-    // Place and sidebar action handlers.
-    for (p, b) in fm.places.borrow().iter() {
-        let (f, p) = (fm.clone(), p.clone());
-        b.connect_clicked(move |_| {
+    // Place click and right-click handlers.
+    let favorite_buttons: Vec<(PathBuf, gtk::Button)> = fm.places.borrow().iter()
+        .map(|(path, button)| (path.clone(), button.clone()))
+        .collect();
+    for (path, button) in favorite_buttons {
+        let (f, p) = (fm.clone(), path.clone());
+        button.connect_clicked(move |_| {
             if p == trash_files_dir() {
                 f.open_trash();
             } else {
                 f.go(p.clone());
             }
         });
-    }
-    for path in read_favorites() {
-        fm.add_favorite_path(path, false);
+        fm.bind_favorite_menu(&button, path);
     }
     let f = fm.clone();
     new.connect_clicked(move |_| f.mkdir());
