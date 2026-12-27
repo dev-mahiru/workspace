@@ -62,6 +62,7 @@ struct Fm {
     win: gtk::ApplicationWindow,
     store: gio::ListStore,
     sel: gtk::MultiSelection,
+    grid: gtk::GridView,
     path: gtk::Entry,
     status: gtk::Label,
     places: Vec<(PathBuf, gtk::Button)>,
@@ -72,6 +73,7 @@ struct Fm {
     hidden: gtk::ToggleButton,
     dir: RefCell<PathBuf>,
     history: RefCell<Vec<PathBuf>>,
+    forward: RefCell<Vec<PathBuf>>,
     clip: RefCell<(Vec<PathBuf>, bool)>, // files, is_cut
     busy: Cell<bool>,
 }
@@ -417,20 +419,106 @@ impl Fm {
 
 
     fn go(&self, to: PathBuf) {
-        if !to.is_dir() {
-            return self.status.set_text("Not a directory");
-        }
+        if !to.is_dir() { return self.status.set_text("Not a directory"); }
         let from = self.dir.replace(to);
         self.history.borrow_mut().push(from);
+        self.forward.borrow_mut().clear();
         self.load();
+        self.grid.grab_focus();
     }
 
     fn back(&self) {
-        let prev = self.history.borrow_mut().pop();
-        if let Some(p) = prev {
-            self.dir.replace(p);
-            self.load();
+        let Some(prev) = self.history.borrow_mut().pop() else { return };
+        let current = self.dir.replace(prev);
+        self.forward.borrow_mut().push(current);
+        self.load();
+        self.grid.grab_focus();
+    }
+
+    fn forward(&self) {
+        let Some(next) = self.forward.borrow_mut().pop() else { return };
+        let current = self.dir.replace(next);
+        self.history.borrow_mut().push(current);
+        self.load();
+        self.grid.grab_focus();
+    }
+
+    fn move_selection(&self, delta: i32) {
+        let count = self.store.n_items() as i32;
+        if count == 0 { return; }
+        let current = (0..count).find(|&i| self.sel.is_selected(i as u32)).unwrap_or(0);
+        let next = (current + delta).clamp(0, count - 1) as u32;
+        self.sel.unselect_all();
+        self.sel.select_item(next, true);
+        self.grid.grab_focus();
+    }
+
+    fn command(self: &Rc<Self>, input: &str) {
+        let mut parts = input.trim().splitn(2, char::is_whitespace);
+        let cmd = parts.next().unwrap_or("").trim_start_matches(':');
+        let arg = parts.next().unwrap_or("").trim();
+        match cmd {
+            "back" => self.back(),
+            "forward" => self.forward(),
+            "up" => self.up(),
+            "home" => self.go(glib::home_dir()),
+            "refresh" => self.load(),
+            "hidden" => self.hidden.set_active(!self.hidden.is_active()),
+            "mkdir" | "new" => self.mkdir(),
+            "rename" => self.rename(),
+            "trash" => self.open_trash(),
+            "delete" => self.confirm_delete(),
+            "restore" => self.restore(),
+            "empty-trash" => self.confirm_empty_trash(),
+            "open" => if let Some(p) = self.selected().into_iter().next() { self.open(p); },
+            "search" | "find" => {
+                if arg.is_empty() {
+                    self.status.set_text("Usage: :search <filename>");
+                } else {
+                    let query = arg.to_lowercase();
+                    let found = (0..self.store.n_items()).find(|&i| self.store.item(i)
+                        .and_downcast::<glib::BoxedAnyObject>()
+                        .is_some_and(|o| o.borrow::<Item>().name.to_lowercase().contains(&query)));
+                    if let Some(i) = found {
+                        self.sel.unselect_all();
+                        self.sel.select_item(i, true);
+                        self.grid.grab_focus();
+                        self.status.set_text(&format!("Found: {arg}"));
+                    } else {
+                        self.status.set_text(&format!("No match: {arg}"));
+                    }
+                }
+            }
+            "keymap" | "help" => self.show_keymap(),
+            "" => self.status.set_text("Empty command"),
+            _ => self.status.set_text(&format!("Unknown command: {cmd}  (:keymap for help)")),
         }
+    }
+
+    fn show_keymap(self: &Rc<Self>) {
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        for (key, desc) in [
+            ("j / k", "Select next / previous item"),
+            ("Enter", "Open selected item"),
+            ("Backspace", "Parent directory"),
+            ("Ctrl+h / Ctrl+l", "Back / forward directory"),
+            ("Mouse 8 / 9", "Back / forward directory"),
+            (":search NAME", "Find filename in current directory"),
+            (":back / :forward / :up", "Directory history / parent"),
+            (":home / :refresh / :hidden", "Navigate / reload / toggle hidden"),
+            (":mkdir / :rename / :trash", "File operations"),
+            (":restore / :empty-trash", "Trash operations"),
+            (":keymap", "Show this keymap"),
+            ("Esc", "Leave command input"),
+        ] {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+            let k = gtk::Label::builder().label(key).width_chars(22).xalign(0.0).build();
+            k.add_css_class("dim");
+            row.append(&k);
+            row.append(&gtk::Label::builder().label(desc).xalign(0.0).build());
+            list.append(&row);
+        }
+        self.popup(&list);
     }
 
     fn up(&self) {
@@ -1198,6 +1286,7 @@ fn build(app: &gtk::Application) {
         win: win.clone(),
         store,
         sel,
+        grid: grid.clone(),
         path,
         status,
         places,
@@ -1208,6 +1297,7 @@ fn build(app: &gtk::Application) {
         hidden,
         dir: RefCell::new(glib::home_dir()),
         history: RefCell::default(),
+        forward: RefCell::default(),
         clip: RefCell::default(),
         busy: Cell::new(false),
     });
@@ -1225,9 +1315,21 @@ fn build(app: &gtk::Application) {
     fm.hidden.connect_toggled(move |_| f.load());
     let (f, g) = (fm.clone(), grid.clone());
     fm.path.connect_activate(move |e| {
-        f.go(e.text().as_str().into());
+        let value = e.text().to_string();
+        if value.starts_with(':') { f.command(&value); } else { f.go(value.into()); }
         g.grab_focus();
     });
+    let path_keys = gtk::EventControllerKey::new();
+    let (f, g) = (fm.clone(), grid.clone());
+    path_keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            f.path.set_text(&f.dir.borrow().to_string_lossy());
+            g.grab_focus();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    fm.path.add_controller(path_keys);
 
     let f = fm.clone();
     grid.connect_activate(move |_, pos| {
@@ -1270,37 +1372,48 @@ fn build(app: &gtk::Application) {
     let f = fm.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         use gdk::Key as K;
-        // Leave typing in the path bar alone.
         if gtk::prelude::GtkWindowExt::focus(&f.win).is_some_and(|w| w.is::<gtk::Text>()) {
             return glib::Propagation::Proceed;
         }
-        if mods.contains(gdk::ModifierType::ALT_MASK) {
-            if key == K::Left {
-                f.back();
-                return glib::Propagation::Stop;
-            }
-            return glib::Propagation::Proceed;
-        }
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
-        match (ctrl, key) {
-            (true, K::c) => f.copy(false),
-            (true, K::x) => f.copy(true),
-            (true, K::v) => f.paste(),
-            (true, K::h) => f.hidden.set_active(!f.hidden.is_active()),
-            (true, K::l) => {
-                f.path.grab_focus();
+        if ctrl {
+            match key {
+                K::h => { f.back(); return glib::Propagation::Stop; }
+                K::l => { f.forward(); return glib::Propagation::Stop; }
+                K::c => f.copy(false),
+                K::x => f.copy(true),
+                K::v => f.paste(),
+                K::N => f.mkdir(),
+                _ => return glib::Propagation::Proceed,
             }
-            (true, K::N) => f.mkdir(),
-            (false, K::F2) => f.rename(),
-            (false, K::F5) => f.load(),
-            (false, K::Delete) if mods.contains(gdk::ModifierType::SHIFT_MASK) => f.confirm_delete(),
-            (false, K::Delete) => f.trash(),
-            (false, K::BackSpace) => f.up(),
+            return glib::Propagation::Stop;
+        }
+        match key {
+            K::colon => { f.path.set_text(":"); f.path.grab_focus(); f.path.set_position(-1); }
+            K::j => f.move_selection(1),
+            K::k => f.move_selection(-1),
+            K::F2 => f.rename(),
+            K::F5 => f.load(),
+            K::Delete if mods.contains(gdk::ModifierType::SHIFT_MASK) => f.confirm_delete(),
+            K::Delete => f.trash(),
+            K::BackSpace => f.up(),
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
     });
     win.add_controller(keys);
+
+    // X11 side buttons: button 8 = back, button 9 = forward.
+    for (button, is_back) in [(gdk::BUTTON_X1, true), (gdk::BUTTON_X2, false)] {
+        let mouse = gtk::GestureClick::new();
+        mouse.set_button(button);
+        let f = fm.clone();
+        mouse.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if is_back { f.back(); } else { f.forward(); }
+        });
+        win.add_controller(mouse);
+    }
 
     fm.load();
     fm.refresh_drives();
