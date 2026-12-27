@@ -11,33 +11,43 @@ use std::{fs, io};
 // Flat dark surfaces, sharp corners.
 const CSS: &str = "
 * { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none;
-    background-color: transparent; color: #f2f0ea; }
-window { background-color: #131315; font-size: 10pt; }
-.rail { background-color: #1d1d20; padding: 6px 4px; }
-button { border: none; min-width: 32px; min-height: 32px; padding: 0; }
-button:hover { background-color: #2c2c30; }
+    background-color: transparent; color: #f4f4f6;
+    font-family: \"Figtree\", \"Inter\", \"Noto Sans\", sans-serif;
+    font-size: 9pt; }
+window { background-color: #131315; }
+.rail { background-color: #1c1c20; padding: 5px 4px; }
+button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
+button:hover { background-color: #202025; }
 button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
-entry { background-color: #1d1d20; border: 1px solid transparent; min-height: 28px; margin: 6px 8px 2px; padding: 0 8px; }
-entry:focus-within { border-color: #3584e4; }
-.rename-frame { border: 1px solid #454548; padding: 4px; }
-.rename-frame > label { color: #f2f0ea; padding: 0 4px; }
+entry { background-color: #1c1c20; border: 1px solid transparent; min-height: 28px; margin: 5px 6px 3px; padding: 0 8px; }
+entry:focus-within { border-color: #6e8eb8; }
+.rename-frame { background-color: #1c1c20; border: 1px solid #232329; padding: 4px; }
+.rename-frame > label { color: #f4f4f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
+.rename-entry { background-color: #131315; border: 1px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
+.rename-entry:focus-within { border-color: #6e8eb8; }
+.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 4px;
+    color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
+    line-height: 1; padding: 2px 6px; }
+.hint-text { color: #8e8e99; font-size: 8pt; }
 gridview { padding: 4px; }
 gridview > child { padding: 0; }
-.cell { padding: 8px 4px; }
-popover > contents { background-color: #1d1d20; border: 1px solid #454548; padding: 3px; }
-popover button { min-height: 26px; padding: 0 10px; }
-popover separator { background-color: #454548; min-height: 1px; margin: 3px 0; }
-gridview > child:hover { background-color: #2c2c30; }
-gridview > child:selected label { color: #3584e4; }
-.file { color: #8e8e93; }
-.cap { font-size: 8pt; color: #8e8e93; }
+gridview > child:hover { background-color: #202025; }
+gridview > child:selected { background-color: #24242a; }
+gridview > child:selected label { color: #f4f4f6; }
+.cell { padding: 6px 4px; }
+popovers { background-color: #1c1c20; }
+popover > contents { background-color: #1c1c20; border: 1px solid #232329; padding: 3px; }
+popover button { min-height: 28px; padding: 0 10px; }
+popover separator { background-color: #232329; min-height: 1px; margin: 3px 0; }
+.file { color: #8e8e99; }
+.cap { font-size: 8pt; color: #8e8e99; }
 .rail button { padding: 4px 2px; }
-.rail separator { background-color: #454548; min-height: 1px; }
-.dim { color: #8e8e93; font-size: 9pt; }
+.rail separator { background-color: #232329; min-height: 1px; }
+.dim { color: #8e8e99; font-size: 8pt; }
 selection { background-color: #3584e4; }
-tooltip { background-color: #2c2c30; }
-scrollbar slider { background-color: #454548; }
+tooltip { background-color: #24242a; border: 1px solid #232329; }
+scrollbar slider { background-color: #2b2b33; }
 ";
 
 struct Item {
@@ -1025,8 +1035,8 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
     let entry = gtk::Entry::builder()
         .text(text)
         .width_chars(34)
-        .margin_top(8)
-        .margin_bottom(8)
+        .margin_top(6)
+        .margin_bottom(6)
         .margin_start(8)
         .margin_end(8)
         .build();
@@ -1042,18 +1052,26 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
         .build();
 
     if title == "Rename" {
-        // GtkFrame's label widget interrupts the top border at the upper-left.
+        // GtkFrame's label interrupts the top border at the upper-left.
         let heading = gtk::Label::new(Some(" rename "));
         heading.set_halign(gtk::Align::Start);
         let frame = gtk::Frame::new(None);
         frame.set_label_widget(Some(&heading));
         frame.set_label_align(0.0);
         frame.add_css_class("rename-frame");
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let hint = gtk::Label::new(Some("esc to close"));
-        hint.add_css_class("dim");
+        entry.add_css_class("rename-entry");
+
+        // Match MoLow's compact keyboard keycap: ESC + a muted action hint.
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        let key = gtk::Label::new(Some("ESC"));
+        key.add_css_class("key-hint");
+        let hint = gtk::Label::new(Some("to close"));
+        hint.add_css_class("hint-text");
+        footer.append(&key);
         footer.append(&hint);
         footer.set_halign(gtk::Align::End);
+        footer.set_margin_end(6);
+        footer.set_margin_bottom(4);
         content.append(&footer);
         frame.set_child(Some(&content));
         win.set_child(Some(&frame));
