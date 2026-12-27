@@ -1971,10 +1971,6 @@ fn build(app: &gtk::Application) {
     details_column.append(&details_title);
     details_column.append(&detail_panel);
 
-    let actions_title = gtk::Label::new(Some("ACTION CENTER"));
-    actions_title.set_xalign(0.0);
-    actions_title.add_css_class("sidebar-bottom-title");
-
     // Stack actions in one full-width vertical column; never wrap into extra columns.
     let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
     action_group.set_hexpand(true);
@@ -1992,7 +1988,6 @@ fn build(app: &gtk::Application) {
     let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
     actions_column.set_size_request(88, -1);
     actions_column.set_hexpand(false);
-    actions_column.append(&actions_title);
     actions_column.append(&action_group);
 
     // Details and Action Center share the same bottom row, side by side.
