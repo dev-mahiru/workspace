@@ -9,143 +9,74 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 // Dark graphite surfaces with a compact Places sidebar.
-const CSS: &str = r#"
-* {
-    border-radius: 0;
-    box-shadow: none;
-    text-shadow: none;
-    background-image: none;
-    background-color: transparent;
-    color: #e8eaf0;
-    font-family: "Figtree", "Inter", "Noto Sans", sans-serif;
-    font-size: 9pt;
-}
-window { background-color: #111318; }
-.main-area { background-color: #111318; }
-.header {
-    background-color: #15181e;
-    border-bottom: 1px solid #292e38;
-    padding: 9px 12px;
-}
-.toolbar-button {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0;
-    border-radius: 7px;
-}
-button:hover { background-color: #252a33; }
-button:active { background-color: #303744; }
-button.on *, button:checked * { color: #a9ceff; }
+const CSS: &str = "
+* { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none;
+    background-color: transparent; color: #f4f4f6;
+    font-family: \"Figtree\", \"Inter\", \"Noto Sans\", sans-serif;
+    font-size: 9pt; }
+window { background-color: #131315; }
+.rail { background-color: #1c1c20; padding: 5px 4px; }
+button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
+button:hover { background-color: #202025; }
+button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
-entry {
-    background-color: #1c2028;
-    border: 1px solid #2b303a;
-    border-radius: 7px;
-    min-height: 31px;
-    margin: 0 4px;
-    padding: 0 10px;
-}
-entry:focus-within { border-color: #658fc3; }
-.statusbar {
-    background-color: #14171d;
-    border-top: 1px solid #292e38;
-    padding: 5px 12px;
-}
-.sidebar {
-    background-color: #191d24;
-    border-left: 1px solid #2b3039;
-    min-width: 232px;
-    padding: 13px 11px 10px;
-}
-.sidebar-title {
-    color: #f0f2f6;
-    font-size: 11pt;
-    font-weight: 700;
-    padding: 2px 8px 8px;
-}
-.section-label {
-    color: #858e9c;
-    font-size: 7.5pt;
-    font-weight: 700;
-    padding: 8px 8px 4px;
-}
-.place-button {
-    border: none;
-    border-radius: 7px;
-    min-height: 34px;
-    padding: 0 8px;
-    margin: 1px 0;
-}
-.place-button:hover { background-color: #252b35; }
-.place-button.on { background-color: #293443; }
-.place-button.on label { color: #c3dcff; font-weight: 600; }
-.place-button image { min-width: 20px; min-height: 20px; }
-.place-home image { color: #89b4fa; }
-.place-desktop image { color: #a6da95; }
-.place-documents image { color: #eed49f; }
-.place-downloads image { color: #8bd5ca; }
-.place-music image { color: #c6a0f6; }
-.place-pictures image { color: #f5a97f; }
-.place-videos image { color: #ee99a0; }
-.place-trash image { color: #ed8796; }
-.place-computer image, .place-drive image { color: #b8c0d8; }
-.sidebar-separator { background-color: #2b3039; min-height: 1px; margin: 8px 2px; }
-.detail-panel {
-    background-color: #20252e;
-    border: 1px solid #2c333e;
-    border-radius: 9px;
-    padding: 10px;
-}
-.detail-title { color: #e9edf4; font-weight: 650; }
-.detail-meta { color: #929baa; font-size: 8pt; }
-gridview { padding: 8px; }
-gridview > child { padding: 0; border-radius: 9px; }
-gridview > child:hover { background-color: #1c222b; }
-gridview > child:selected { background-color: #263244; }
-gridview > child:selected label { color: #f3f6fb; }
-.cell { padding: 12px 9px; border-radius: 8px; }
-.cell label { color: #cbd1db; }
-.cell image.folder-icon { color: #e6e9f0; }
-.cell image.folder-home { color: #89b4fa; }
-.cell image.folder-desktop { color: #a6da95; }
-.cell image.folder-documents { color: #eed49f; }
-.cell image.folder-downloads { color: #8bd5ca; }
-.cell image.folder-music { color: #c6a0f6; }
-.cell image.folder-pictures { color: #f5a97f; }
-.cell image.folder-videos { color: #ee99a0; }
-.cell image.folder-trash { color: #ed8796; }
-.rename-frame { background-color: #191d24; border: 1px solid #2b3039; padding: 4px; }
-.rename-frame > label { color: #f0f2f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
-.rename-entry { background-color: #111318; border: 1px solid #2b3039; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
-.rename-entry:focus-within { border-color: #658fc3; }
-.key-hint {
-    background-color: #111318;
-    border: 1px solid #2b3039;
-    border-radius: 4px;
-    color: #e8eaf0;
-    font-family: monospace;
-    font-size: 8pt;
-    font-weight: 500;
-    line-height: 1;
-    padding: 2px 6px;
-}
-.hint-text { color: #929baa; font-size: 8pt; }
-.command-suggestions { background-color: #20252e; border: 1px solid #394352; padding: 3px; }
+entry { background-color: #1c1c20; border: 1px solid transparent; min-height: 28px; margin: 5px 6px 3px; padding: 0 8px; }
+entry:focus-within { border-color: #6e8eb8; }
+.rename-frame { background-color: #1c1c20; border: 1px solid #232329; padding: 4px; }
+.rename-frame > label { color: #f4f4f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
+.rename-entry { background-color: #131315; border: 1px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
+.rename-entry:focus-within { border-color: #6e8eb8; }
+.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 4px;
+    color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
+    line-height: 1; padding: 2px 6px; }
+.hint-text { color: #8e8e99; font-size: 8pt; }
+.command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
 .command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 3px; }
-.command-suggestion:hover { background-color: #303a49; }
-.command-suggestion match { color: #8dbbfa; font-weight: 700; }
-.command-suggestion-active { background-color: #303a49; }
-popovers { background-color: #20252e; }
-popover > contents { background-color: #20252e; border: 1px solid #303744; padding: 3px; }
+.command-suggestion:hover { background-color: #303039; }
+.command-suggestion match { color: #78aef5; font-weight: 700; }
+.command-suggestion-active { background-color: #303039; }
+gridview { padding: 4px; }
+gridview > child { padding: 0; }
+gridview > child:hover { background-color: #202025; }
+gridview > child:selected { background-color: #24242a; }
+gridview > child:selected label { color: #f4f4f6; }
+.cell { padding: 6px 4px; }
+popovers { background-color: #1c1c20; }
+popover > contents { background-color: #1c1c20; border: 1px solid #232329; padding: 3px; }
 popover button { min-height: 28px; padding: 0 10px; }
-popover separator { background-color: #303744; min-height: 1px; margin: 3px 0; }
-.file { color: #a8b2c1; }
-.cap, .dim { font-size: 8pt; color: #929baa; }
-selection { background-color: #477db8; }
-tooltip { background-color: #252b35; border: 1px solid #394352; }
-scrollbar slider { background-color: #394352; }
-"#;
+popover separator { background-color: #232329; min-height: 1px; margin: 3px 0; }
+.file { color: #8e8e99; }
+.cap { font-size: 8pt; color: #8e8e99; }
+.rail button { padding: 4px 2px; }
+.rail separator { background-color: #232329; min-height: 1px; }
+.dim { color: #8e8e99; font-size: 8pt; }
+selection { background-color: #3584e4; }
+tooltip { background-color: #24242a; border: 1px solid #232329; }
+scrollbar slider { background-color: #2b2b33; }
 
+/* New layout surfaces, using the previous build's original palette. */
+.main-area { background-color: #131315; }
+.header { background-color: #1c1c20; border-bottom: 1px solid #232329; padding: 5px 8px; }
+.toolbar-button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
+.statusbar { background-color: #1c1c20; border-top: 1px solid #232329; padding: 5px 10px; }
+.sidebar { background-color: #1c1c20; border-left: 1px solid #232329;
+    min-width: 232px; padding: 10px 8px; }
+.sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
+.section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
+.place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
+.place-button.on { background-color: #24242a; }
+.place-button.on label, .place-button.on image { color: #3584e4; }
+.detail-panel { background-color: #1c1c20; border: 1px solid #232329; padding: 8px; }
+.detail-title { color: #f4f4f6; font-weight: 600; }
+.detail-meta { color: #8e8e99; font-size: 8pt; }
+.menu-row { border: none; min-height: 30px; padding: 0 8px; }
+.menu-row:hover { background-color: #202025; }
+button:focus, .menu-row:focus {
+    outline-style: none;
+    outline-width: 0;
+    box-shadow: none;
+}
+";
 struct Item {
     name: String,
     path: PathBuf,
@@ -1330,40 +1261,10 @@ fn guess_type(name: &str) -> (glib::GString, bool) {
 
 fn icon_for(item: &Item) -> gio::Icon {
     if item.dir {
-        let name = if item.path == glib::home_dir() {
-            "user-home-symbolic"
-        } else {
-            match item.name.to_ascii_lowercase().as_str() {
-                "desktop" => "user-desktop-symbolic",
-                "documents" => "folder-documents-symbolic",
-                "downloads" => "folder-download-symbolic",
-                "music" => "folder-music-symbolic",
-                "pictures" | "photos" | "screenshots" => "folder-pictures-symbolic",
-                "videos" => "folder-videos-symbolic",
-                "trash" => "user-trash-symbolic",
-                _ => "folder-symbolic",
-            }
-        };
-        return gio::ThemedIcon::new(name).upcast();
+        return gio::ThemedIcon::new("folder-symbolic").upcast();
     }
     let (kind, _) = guess_type(&item.name);
     gio::content_type_get_symbolic_icon(&kind)
-}
-
-fn folder_color_class(item: &Item) -> &'static str {
-    if item.path == glib::home_dir() {
-        return "folder-home";
-    }
-    match item.name.to_ascii_lowercase().as_str() {
-        "desktop" => "folder-desktop",
-        "documents" => "folder-documents",
-        "downloads" => "folder-downloads",
-        "music" => "folder-music",
-        "pictures" | "photos" | "screenshots" => "folder-pictures",
-        "videos" => "folder-videos",
-        "trash" => "folder-trash",
-        _ => "folder-icon",
-    }
 }
 
 fn menu_row(label: &str, hint: &str) -> gtk::Button {
@@ -1372,7 +1273,9 @@ fn menu_row(label: &str, hint: &str) -> gtk::Button {
     let key = gtk::Label::new(Some(hint));
     key.add_css_class("dim");
     row.append(&key);
-    gtk::Button::builder().child(&row).build()
+    let button = gtk::Button::builder().child(&row).build();
+    button.add_css_class("menu-row");
+    button
 }
 
 fn close(w: &impl IsA<gtk::Widget>) {
@@ -1462,20 +1365,6 @@ fn sidebar_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
         .focus_on_click(false)
         .build();
     button.add_css_class("place-button");
-    let accent = match icon {
-        "user-home-symbolic" => "place-home",
-        "user-desktop-symbolic" => "place-desktop",
-        "folder-documents-symbolic" => "place-documents",
-        "folder-download-symbolic" => "place-downloads",
-        "folder-music-symbolic" => "place-music",
-        "folder-pictures-symbolic" => "place-pictures",
-        "folder-videos-symbolic" => "place-videos",
-        "user-trash-symbolic" => "place-trash",
-        "drive-harddisk-symbolic" => "place-computer",
-        "drive-removable-media-symbolic" => "place-drive",
-        _ => "place-documents",
-    };
-    button.add_css_class(accent);
     button
 }
 
@@ -1560,17 +1449,8 @@ fn grid_factory() -> gtk::SignalListItemFactory {
         let cell = li.child().unwrap();
         let image = cell.first_child().and_downcast::<gtk::Image>().unwrap();
         show_icon(&image, &item, if item.dir { 88 } else { 56 }, 78);
-        for class in [
-            "folder-icon", "folder-home", "folder-desktop", "folder-documents",
-            "folder-downloads", "folder-music", "folder-pictures", "folder-videos",
-            "folder-trash",
-        ] {
-            image.remove_css_class(class);
-        }
         if item.dir {
             image.remove_css_class("file");
-            image.add_css_class("folder-icon");
-            image.add_css_class(folder_color_class(&item));
         } else {
             image.add_css_class("file");
         }
