@@ -998,3 +998,10 @@ fn build(app: &gtk::Application) {
     });
     win.present();
     grid.grab_focus();
+}
+
+fn main() -> glib::ExitCode {
+    let app = gtk::Application::builder().application_id("dev.local.sqfm").build();
+    app.connect_activate(build);
+    app.run()
+}
