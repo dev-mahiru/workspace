@@ -272,7 +272,7 @@ impl Fm {
                 return;
             }
             let (items, message) = result.unwrap_or_else(|error| {
-                (Vec::new(), format!("Directory load failed: {error}"))
+                (Vec::new(), format!("Directory load failed: {error:?}"))
             });
             let objects: Vec<_> = items.into_iter().map(glib::BoxedAnyObject::new).collect();
             fm.sel.unselect_all();
