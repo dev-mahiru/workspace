@@ -521,23 +521,7 @@ impl Fm {
         self.status.set_text("Emptying Trash…");
         let fm = self.clone();
         glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(|| -> io::Result<usize> {
-                let trash = gio::File::for_uri("trash:///");
-                let entries = trash.enumerate_children(
-                    "standard::name",
-                    gio::FileQueryInfoFlags::NONE,
-                    gio::Cancellable::NONE,
-                ).map_err(|e| io::Error::other(e.to_string()))?;
-                let mut removed = 0;
-                while let Some(info) = entries.next_file(gio::Cancellable::NONE)
-                    .map_err(|e| io::Error::other(e.to_string()))?
-                {
-                    delete_gio_tree(&entries.child(&info))
-                        .map_err(|e| io::Error::other(e.to_string()))?;
-                    removed += 1;
-                }
-                Ok(removed)
-            }).await;
+            let result = gio::spawn_blocking(empty_trash_contents).await;
             fm.busy.set(false);
             match result {
                 Ok(Ok(count)) => {
@@ -676,6 +660,28 @@ fn remove_path(path: &Path) -> io::Result<()> {
     } else {
         fs::remove_file(path)
     }
+}
+
+/// Empty the same home Trash directories displayed by the file manager.
+fn empty_trash_contents() -> io::Result<usize> {
+    let files_dir = trash_files_dir();
+    let info_dir = trash_info_dir();
+    fs::create_dir_all(&files_dir)?;
+    fs::create_dir_all(&info_dir)?;
+
+    let mut removed = 0;
+    for entry in fs::read_dir(&files_dir)? {
+        let entry = entry?;
+        remove_path(&entry.path())?;
+        removed += 1;
+    }
+
+    // Remove the corresponding .trashinfo records and any orphaned records.
+    for entry in fs::read_dir(&info_dir)? {
+        remove_path(&entry?.path())?;
+    }
+
+    Ok(removed)
 }
 
 /// Delete a file or directory tree through GIO, including items on other volumes.
