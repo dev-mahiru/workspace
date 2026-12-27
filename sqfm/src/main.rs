@@ -206,7 +206,7 @@ impl Fm {
 
     fn menu(self: &Rc<Self>, on_item: bool) {
         type Act = fn(&Rc<Fm>);
-        let item: &[(&str, &str, Act)] = &[
+        let normal_item: &[(&str, &str, Act)] = &[
             ("Open", "Enter", |f| {
                 if let Some(p) = f.selected().into_iter().next() {
                     f.open(p)
@@ -225,6 +225,21 @@ impl Fm {
             ("", "", |_| {}),
             ("Properties", "", |f| f.properties()),
         ];
+        let trash_item: &[(&str, &str, Act)] = &[
+            ("Open", "Enter", |f| {
+                if let Some(p) = f.selected().into_iter().next() {
+                    f.open(p)
+                }
+            }),
+            ("Open with…", "", |f| f.open_with()),
+            ("Open in terminal", "", |f| f.terminal()),
+            ("", "", |_| {}),
+            ("Restore", "", |f| f.restore()),
+            ("Delete permanently", "Shift+Del", |f| f.confirm_delete()),
+            ("", "", |_| {}),
+            ("Properties", "", |f| f.properties()),
+        ];
+        let item = if self.is_trash_dir() { trash_item } else { normal_item };
         let space: &[(&str, &str, Act)] = &[
             ("New folder", "Ctrl+Shift+N", |f| f.mkdir()),
             ("New file", "", |f| f.mkfile()),
@@ -458,6 +473,26 @@ impl Fm {
         self.go(dir);
     }
 
+    fn is_trash_dir(&self) -> bool {
+        *self.dir.borrow() == trash_files_dir()
+    }
+
+    fn restore(self: &Rc<Self>) {
+        let files = self.selected();
+        if files.is_empty() || self.busy.replace(true) {
+            return;
+        }
+        self.status.set_text("Restoring…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                files.iter().try_for_each(|path| restore_from_trash(path))
+            }).await;
+            fm.busy.set(false);
+            fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Restore failed"))));
+        });
+    }
+
     fn trash(&self) {
         let mut result = Ok(());
         for p in self.selected() {
@@ -497,12 +532,93 @@ impl Fm {
 
 const TRASH_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 
-fn trash_files_dir() -> PathBuf {
+fn trash_data_dir() -> PathBuf {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| glib::home_dir().join(".local/share"));
-    data_home.join("Trash/files")
+    data_home.join("Trash")
+}
+
+fn trash_files_dir() -> PathBuf {
+    trash_data_dir().join("files")
+}
+
+fn trash_info_dir() -> PathBuf {
+    trash_data_dir().join("info")
+}
+
+/// Decode the percent-encoded absolute path stored in a .trashinfo file.
+fn decode_trash_path(encoded: &str) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid Trash path encoding"));
+            }
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid Trash path encoding"))?;
+            let value = u8::from_str_radix(hex, 16)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid Trash path encoding"))?;
+            decoded.push(value);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+/// Restore one item using the original path recorded by the freedesktop Trash spec.
+fn restore_from_trash(src: &Path) -> io::Result<()> {
+    let name = src.file_name().ok_or_else(|| io::Error::other("Invalid Trash item"))?;
+    let info_path = trash_info_dir().join(format!("{}.trashinfo", name.to_string_lossy()));
+    let info = fs::read_to_string(&info_path)?;
+    let encoded = info
+        .lines()
+        .find_map(|line| line.strip_prefix("Path="))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Original path missing from .trashinfo"))?;
+    let original = decode_trash_path(encoded)?;
+    if !original.is_absolute() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Original Trash path is not absolute"));
+    }
+    if src.symlink_metadata().is_err() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "Trash item no longer exists"));
+    }
+    if original.symlink_metadata().is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "Restore destination already exists"));
+    }
+    let parent = original.parent().ok_or_else(|| io::Error::other("Invalid restore destination"))?;
+    fs::create_dir_all(parent)?;
+
+    match fs::rename(src, &original) {
+        Ok(()) => {}
+        Err(e) if e.raw_os_error() == Some(18) => {
+            copy_all(src, &original)?;
+            if let Err(e) = remove_path(src) {
+                let _ = remove_path(&original);
+                return Err(e);
+            }
+        }
+        Err(e) => return Err(e),
+    }
+
+    let _ = fs::remove_file(info_path);
+    Ok(())
+}
+
+fn remove_path(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 /// Delete a file or directory tree through GIO, including items on other volumes.
