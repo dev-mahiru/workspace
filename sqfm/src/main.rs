@@ -1819,7 +1819,8 @@ fn build(app: &gtk::Application) {
     // Right-side Places panel, sized like a compact conversation sidebar.
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 3);
     sidebar.add_css_class("sidebar");
-    sidebar.set_size_request(190, -1);
+    // Keep the same compact startup width as the previous build.
+    sidebar.set_size_request(236, -1);
     sidebar.set_hexpand(false);
 
     let title = gtk::Label::new(Some("Places"));
@@ -1924,8 +1925,17 @@ fn build(app: &gtk::Application) {
     paned.set_shrink_end_child(true);
     paned.set_start_child(Some(&main));
     paned.set_end_child(Some(&sidebar_revealer));
-    paned.set_position(644);
+    // Set the initial divider relative to the allocated width, not an absolute
+    // x-coordinate. This keeps the sidebar at 236px on wider displays too.
+    paned.set_position(-1);
     let sidebar_width = Rc::new(Cell::new(236));
+    let initial_sidebar_width = sidebar_width.clone();
+    paned.connect_map(move |p| {
+        let width = p.width();
+        if width > initial_sidebar_width.get() + 320 {
+            p.set_position(width - initial_sidebar_width.get());
+        }
+    });
     let saved_sidebar_width = sidebar_width.clone();
     let revealer_for_position = sidebar_revealer.clone();
     paned.connect_position_notify(move |p| {
