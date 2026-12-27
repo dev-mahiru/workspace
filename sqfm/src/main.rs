@@ -235,7 +235,12 @@ impl Fm {
         let ticket = self.load_generation.get().wrapping_add(1);
         self.load_generation.set(ticket);
         self.path_label.set_text(&dir.to_string_lossy());
-        self.status.set_text("Loading…");
+        self.status.set_text("Loading directory…");
+        self.sel.unselect_all();
+        let empty: [glib::Object; 0] = [];
+        self.store.splice(0, self.store.n_items(), &empty);
+        self.mark();
+        self.update_preview();
 
         // Directory enumeration, metadata queries and sorting stay off the GTK thread.
         // A generation ticket prevents an older slow load replacing a newer directory.
@@ -253,8 +258,8 @@ impl Fm {
                         continue;
                     }
                     let path = entry.path();
-                    // One metadata query in the normal case; retain broken symlinks too.
-                    let Ok(meta) = entry.metadata().or_else(|_| fs::symlink_metadata(&path)) else {
+                    // Follow directory symlinks such as /bin, /sbin and /lib*.
+                    let Ok(meta) = fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) else {
                         continue;
                     };
                     let time = meta.modified().ok()
@@ -274,12 +279,31 @@ impl Fm {
             let (items, message) = result.unwrap_or_else(|error| {
                 (Vec::new(), format!("Directory load failed: {error:?}"))
             });
-            let objects: Vec<_> = items.into_iter().map(glib::BoxedAnyObject::new).collect();
-            fm.sel.unselect_all();
-            fm.store.splice(0, fm.store.n_items(), &objects);
-            fm.status.set_text(&message);
-            fm.mark();
-            fm.update_preview();
+            let total = items.len();
+            let mut pending = items.into_iter().map(glib::BoxedAnyObject::new);
+            let batch_fm = fm.clone();
+            glib::timeout_add_local(Duration::from_millis(1), move || {
+                if batch_fm.load_generation.get() != ticket {
+                    return glib::ControlFlow::Break;
+                }
+
+                let batch: Vec<_> = pending.by_ref().take(64).collect();
+                if !batch.is_empty() {
+                    let position = batch_fm.store.n_items();
+                    batch_fm.store.splice(position, 0, &batch);
+                }
+
+                let loaded = batch_fm.store.n_items() as usize;
+                if loaded >= total {
+                    batch_fm.status.set_text(&message);
+                    batch_fm.mark();
+                    batch_fm.update_preview();
+                    glib::ControlFlow::Break
+                } else {
+                    batch_fm.status.set_text(&format!("Loading {loaded}/{total}…"));
+                    glib::ControlFlow::Continue
+                }
+            });
         });
     }
 
