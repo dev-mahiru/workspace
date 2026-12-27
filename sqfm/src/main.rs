@@ -30,9 +30,11 @@ entry:focus-within { border-color: #6e8eb8; }
     color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
     line-height: 1; padding: 2px 6px; }
 .hint-text { color: #8e8e99; font-size: 8pt; }
-.command-suggestions { background-color: #131315; border: 1px solid #232329; padding: 3px; }
-.command-suggestion { min-height: 26px; padding: 0 8px; }
-.command-suggestion:hover { background-color: #202025; }
+.command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
+.command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 3px; }
+.command-suggestion:hover { background-color: #303039; }
+.command-suggestion match { color: #78aef5; font-weight: 700; }
+.command-suggestion-active { background-color: #303039; }
 gridview { padding: 4px; }
 gridview > child { padding: 0; }
 gridview > child:hover { background-color: #202025; }
@@ -558,11 +560,17 @@ impl Fm {
         row.append(&entry);
         content.append(&row);
 
-        // Live command suggestions. Tab cycles matching commands; clicking one selects it.
-        let suggestions = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        // Compact tooltip-style completion, anchored to the command entry.
+        // It overlays the dialog instead of adding another row/section to its layout.
+        let suggestions = gtk::Box::new(gtk::Orientation::Vertical, 1);
         suggestions.add_css_class("command-suggestions");
-        suggestions.set_visible(false);
-        content.append(&suggestions);
+        let completion = gtk::Popover::builder()
+            .has_arrow(false)
+            .position(gtk::PositionType::Bottom)
+            .autohide(false)
+            .child(&suggestions)
+            .build();
+        completion.set_parent(&entry);
 
         let footer = gtk::Label::new(Some("Tab complete · Enter run · Esc close"));
         footer.set_halign(gtk::Align::End);
@@ -594,7 +602,7 @@ impl Fm {
             let has_argument = trimmed.chars().any(char::is_whitespace);
             let token = trimmed.split_whitespace().next().unwrap_or("");
             if token.is_empty() || has_argument || token.starts_with('/') {
-                list.set_visible(false);
+                completion.popdown();
                 return;
             }
 
@@ -603,8 +611,16 @@ impl Fm {
                 .collect();
 
             for candidate in matches {
-                let button = gtk::Button::with_label(candidate);
+                let button = gtk::Button::new();
                 button.add_css_class("command-suggestion");
+                let label = gtk::Label::new(None);
+                let escaped = glib::markup_escape_text(candidate);
+                let prefix_len = token.len().min(candidate.len());
+                let prefix = glib::markup_escape_text(&candidate[..prefix_len]);
+                let suffix = glib::markup_escape_text(&candidate[prefix_len..]);
+                label.set_markup(&format!("<span foreground=\"#78aef5\" weight=\"bold\">{prefix}</span>{suffix}"));
+                label.set_xalign(0.0);
+                button.set_child(Some(&label));
                 let target = e.clone();
                 let name = candidate.to_string();
                 button.connect_clicked(move |_| {
@@ -615,7 +631,11 @@ impl Fm {
                 });
                 list.append(&button);
             }
-            list.set_visible(list.first_child().is_some());
+            if list.first_child().is_some() {
+                completion.popup();
+            } else {
+                completion.popdown();
+            }
         });
 
         let fm = self.clone();
@@ -680,6 +700,12 @@ impl Fm {
 
         win.present();
         entry.grab_focus();
+        let completion = completion.clone();
+        win.connect_close_request(move |_| {
+            completion.popdown();
+            completion.unparent();
+            glib::Propagation::Proceed
+        });
     }
 
     fn show_keymap(self: &Rc<Self>) {
