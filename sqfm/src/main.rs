@@ -572,10 +572,6 @@ impl Fm {
             .build();
         completion.set_parent(&entry);
 
-        let footer = gtk::Label::new(Some("Tab complete · Enter run · Esc close"));
-        footer.set_halign(gtk::Align::End);
-        footer.add_css_class("dim");
-        content.append(&footer);
         win.set_child(Some(&content));
 
         let completion_prefix = Rc::new(RefCell::new(String::new()));
