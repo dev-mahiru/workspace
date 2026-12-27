@@ -582,6 +582,7 @@ impl Fm {
         let prefix_state = completion_prefix.clone();
         let index_state = completion_index.clone();
         let completing_state = completing.clone();
+        let completion_for_changed = completion.clone();
         entry.connect_changed(move |e| {
             let text = e.text().to_string();
             if !completing_state.get() {
@@ -598,7 +599,7 @@ impl Fm {
             let has_argument = trimmed.chars().any(char::is_whitespace);
             let token = trimmed.split_whitespace().next().unwrap_or("");
             if token.is_empty() || has_argument || token.starts_with('/') {
-                completion.popdown();
+                completion_for_changed.popdown();
                 return;
             }
 
@@ -610,7 +611,6 @@ impl Fm {
                 let button = gtk::Button::new();
                 button.add_css_class("command-suggestion");
                 let label = gtk::Label::new(None);
-                let escaped = glib::markup_escape_text(candidate);
                 let prefix_len = token.len().min(candidate.len());
                 let prefix = glib::markup_escape_text(&candidate[..prefix_len]);
                 let suffix = glib::markup_escape_text(&candidate[prefix_len..]);
@@ -628,9 +628,9 @@ impl Fm {
                 list.append(&button);
             }
             if list.first_child().is_some() {
-                completion.popup();
+                completion_for_changed.popup();
             } else {
-                completion.popdown();
+                completion_for_changed.popdown();
             }
         });
 
