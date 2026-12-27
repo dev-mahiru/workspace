@@ -628,6 +628,14 @@ impl Fm {
                 list.append(&button);
             }
             if list.first_child().is_some() {
+                // Anchor the suggestions to the current caret, not the whole entry.
+                // Recalculate this on every edit so the popup follows character-by-character.
+                let cursor = e.position().max(0) as usize;
+                let before_cursor: String = text.chars().take(cursor).collect();
+                let layout = e.create_pango_layout(Some(&before_cursor));
+                let (caret_x, _) = layout.pixel_size();
+                let point = gdk::Rectangle::new(8 + caret_x, (e.height() - 1).max(0), 1, 1);
+                completion_for_changed.set_pointing_to(Some(&point));
                 completion_for_changed.popup();
             } else {
                 completion_for_changed.popdown();
@@ -646,6 +654,8 @@ impl Fm {
         });
 
         let keys = gtk::EventControllerKey::new();
+        // Capture at the window level so Escape works even while the entry has focus.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let w = win.clone();
         let grid = self.grid.clone();
         let target = entry.clone();
@@ -692,7 +702,7 @@ impl Fm {
             }
             glib::Propagation::Proceed
         });
-        entry.add_controller(keys);
+        win.add_controller(keys);
 
         win.present();
         entry.grab_focus();
