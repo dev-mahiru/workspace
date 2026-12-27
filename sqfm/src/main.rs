@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 // Dark graphite surfaces with a compact Places sidebar.
@@ -16,22 +16,29 @@ const CSS: &str = "
     font-size: 9pt; }
 window { background-color: #131315; }
 .rail { background-color: #1c1c20; padding: 5px 4px; }
-button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
+button { border: none; min-width: 30px; min-height: 30px; padding: 0;
+    transition: background-color 80ms linear, color 80ms linear; }
 button:hover { background-color: #202025; }
 button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
-entry { background-color: #1c1c20; border: 1px solid transparent; min-height: 28px; margin: 5px 6px 3px; padding: 0 8px; }
-entry:focus-within { border-color: #6e8eb8; }
+entry { background-color: #101014; border: 1px solid #303039; min-height: 28px;
+    margin: 5px 6px 3px; padding: 0 8px; caret-color: #a9caff;
+    transition: background-color 90ms linear, border-color 90ms linear; }
+entry:focus-within { border-color: #7899c8; }
+.address-entry { background-color: #09090d; border: 1px solid #383843;
+    min-height: 30px; margin: 2px 3px; padding: 0 10px; caret-color: #b7d4ff; }
+.address-entry:focus-within { background-color: #07070b; border-color: #86a9da; }
 .rename-frame { background-color: #1c1c20; border: 1px solid #232329; padding: 4px; }
 .rename-frame > label { color: #f4f4f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
 .rename-entry { background-color: #131315; border: 1px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
 .rename-entry:focus-within { border-color: #6e8eb8; }
-.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 4px;
+.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 0;
     color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
     line-height: 1; padding: 2px 6px; }
 .hint-text { color: #8e8e99; font-size: 8pt; }
 .command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
-.command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 3px; }
+.command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 0;
+    transition: background-color 70ms linear; }
 .command-suggestion:hover { background-color: #303039; }
 .command-suggestion match { color: #78aef5; font-weight: 700; }
 .command-suggestion-active { background-color: #303039; }
@@ -57,7 +64,15 @@ scrollbar slider { background-color: #2b2b33; }
 /* New layout surfaces, using the previous build's original palette. */
 .main-area { background-color: #131315; }
 .header { background-color: #1c1c20; border-bottom: 1px solid #232329; padding: 5px 8px; }
-.toolbar-button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
+.toolbar-button { border: none; min-width: 30px; min-height: 30px; padding: 0;
+    transition: background-color 80ms linear; }
+.place-button, .menu-row, gridview > child {
+    transition: background-color 80ms linear;
+}
+paned > separator { background-color: #131315; min-width: 5px; }
+paned > separator:hover { background-color: #53535e; }
+.file-area { border: 1px solid transparent; transition: border-color 90ms linear; }
+.file-area.drop-active { border: 1px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 1px solid #232329; padding: 5px 10px; }
 .sidebar { background-color: #1c1c20; border-left: 1px solid #232329;
     min-width: 232px; padding: 10px 8px; }
@@ -78,6 +93,13 @@ button:focus, .menu-row:focus {
     box-shadow: none;
 }
 ";
+fn css_for_font_size(size: i32) -> String {
+    let scale = size as f32 / 9.0;
+    CSS.replace("10pt", &format!("{:.2}pt", 10.0 * scale))
+        .replace("9pt", &format!("{:.2}pt", 9.0 * scale))
+        .replace("8pt", &format!("{:.2}pt", 8.0 * scale))
+}
+
 struct Item {
     name: String,
     path: PathBuf,
@@ -88,6 +110,12 @@ struct Item {
 
 struct Fm {
     win: gtk::ApplicationWindow,
+    css: gtk::CssProvider,
+    font_size: Cell<i32>,
+    paned: gtk::Paned,
+    sidebar_revealer: gtk::Revealer,
+    sidebar_width: Rc<Cell<i32>>,
+    leader_pending: Cell<bool>,
     store: gio::ListStore,
     sel: gtk::MultiSelection,
     grid: gtk::GridView,
@@ -110,6 +138,78 @@ struct Fm {
 }
 
 impl Fm {
+    fn adjust_font(&self, step: i32) {
+        let size = (self.font_size.get() + step).clamp(7, 16);
+        if size == self.font_size.get() {
+            return;
+        }
+        self.font_size.set(size);
+        self.css.load_from_data(&css_for_font_size(size));
+        self.status.set_text(&format!("UI font size: {size} pt"));
+    }
+
+    fn toggle_sidebar(&self) {
+        let showing = self.sidebar_revealer.reveals_child();
+        if showing {
+            let available = self.paned.width();
+            let width = available - self.paned.position();
+            if width >= 180 {
+                self.sidebar_width.set(width);
+            }
+            self.sidebar_revealer.set_reveal_child(false);
+            self.status.set_text("Sidebar hidden");
+        } else {
+            self.sidebar_revealer.set_reveal_child(true);
+            self.status.set_text("Sidebar shown");
+            let paned = self.paned.clone();
+            let sidebar_width = self.sidebar_width.clone();
+            glib::timeout_add_local_once(Duration::from_millis(140), move || {
+                let available = paned.width();
+                if available > sidebar_width.get() + 320 {
+                    paned.set_position(available - sidebar_width.get());
+                }
+            });
+        }
+    }
+
+    fn drop_destination(&self, x: f64, y: f64) -> PathBuf {
+        let mut widget = self.area.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(w) = widget {
+            if w.has_css_class("cell") {
+                if let Ok(index) = w.widget_name().parse::<u32>() {
+                    if let Some(object) = self.store.item(index).and_downcast::<glib::BoxedAnyObject>() {
+                        let item = object.borrow::<Item>();
+                        if item.dir {
+                            return item.path.clone();
+                        }
+                    }
+                }
+                break;
+            }
+            widget = w.parent();
+        }
+        self.dir.borrow().clone()
+    }
+
+    fn drop_paths(self: &Rc<Self>, files: Vec<PathBuf>, destination: PathBuf, move_files: bool) {
+        if files.is_empty() {
+            return;
+        }
+        if self.busy.replace(true) {
+            self.status.set_text("Another file operation is running");
+            return;
+        }
+        self.status.set_text(if move_files { "Moving dropped files…" } else { "Copying dropped files…" });
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                files.iter().try_for_each(|path| transfer(path, &destination, move_files))
+            }).await;
+            fm.busy.set(false);
+            fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Drop operation failed"))));
+        });
+    }
+
     fn load(&self) {
         let dir = self.dir.borrow().clone();
         self.path.set_text(&dir.to_string_lossy());
@@ -873,6 +973,9 @@ impl Fm {
             ("Backspace", "Parent directory"),
             ("Ctrl+h / Ctrl+l", "Back / forward directory"),
             ("Ctrl+Shift+h", "Toggle hidden files"),
+            ("Ctrl+Shift++ / -", "Increase / decrease UI font size"),
+            ("Space, then b", "Toggle Places sidebar"),
+            ("Drag files", "Move to a folder or current directory"),
             ("Mouse 8 / 9", "Back / forward directory"),
             (":/NAME", "Find filename in current directory"),
             (":search NAME", "Alias for :/NAME"),
@@ -1483,9 +1586,10 @@ fn show_icon(image: &gtk::Image, item: &Item, icon_size: i32, preview_size: i32)
 }
 
 /// One grid cell: icon above a two-line name.
-fn grid_factory() -> gtk::SignalListItemFactory {
+fn grid_factory(store: &gio::ListStore) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, o| {
+    let store = store.clone();
+    factory.connect_setup(move |_, o| {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
         cell.set_size_request(120, -1);
         cell.add_css_class("cell");
@@ -1505,6 +1609,28 @@ fn grid_factory() -> gtk::SignalListItemFactory {
             .build();
         cell.append(&image);
         cell.append(&label);
+
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE);
+        let store_for_drag = store.clone();
+        let drag_cell = cell.clone();
+        drag.connect_prepare(move |_, _, _| {
+            let index = drag_cell.widget_name().parse::<u32>().ok()?;
+            let object = store_for_drag.item(index)?.downcast::<glib::BoxedAnyObject>().ok()?;
+            let item = object.borrow::<Item>();
+            let file = gio::File::for_path(&item.path);
+            let files = gdk::FileList::from_array(std::slice::from_ref(&file));
+            let list_provider = gdk::ContentProvider::for_value(&files.to_value());
+            let file_provider = gdk::ContentProvider::for_value(&file.to_value());
+            let uri_bytes = glib::Bytes::from_owned(format!("{}\\r\\n", file.uri()).into_bytes());
+            let uri_provider = gdk::ContentProvider::for_bytes("text/uri-list", &uri_bytes);
+            Some(gdk::ContentProvider::new_union(&[
+                list_provider,
+                file_provider,
+                uri_provider,
+            ]))
+        });
+        cell.add_controller(drag);
         o.downcast_ref::<gtk::ListItem>().unwrap().set_child(Some(&cell));
     });
     factory.connect_bind(|_, o| {
@@ -1599,7 +1725,13 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
 
 fn build(app: &gtk::Application) {
     let css = gtk::CssProvider::new();
-    css.load_from_data(CSS);
+    let initial_font_size = 9;
+    css.load_from_data(&css_for_font_size(initial_font_size));
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_property("gtk-cursor-blink", true);
+        settings.set_property("gtk-cursor-blink-time", 820i32);
+        settings.set_property("gtk-cursor-aspect-ratio", 0.08f32);
+    }
     gtk::style_context_add_provider_for_display(
         &gdk::Display::default().expect("no display"),
         &css,
@@ -1608,7 +1740,7 @@ fn build(app: &gtk::Application) {
 
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let sel = gtk::MultiSelection::new(Some(store.clone()));
-    let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory()));
+    let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory(&store)));
     // Let GTK calculate the column count from the available window width.
     grid.set_min_columns(1);
     grid.set_max_columns(u32::MAX);
@@ -1638,6 +1770,7 @@ fn build(app: &gtk::Application) {
         .placeholder_text("Path")
         .hexpand(true)
         .build();
+    path.add_css_class("address-entry");
     path.set_tooltip_text(Some("Current directory — edit and press Enter"));
 
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 5);
@@ -1775,21 +1908,51 @@ fn build(app: &gtk::Application) {
     detail_panel.append(&preview_row);
     sidebar.append(&detail_panel);
 
-    // The file grid and Places panel share one horizontal workspace.
-    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    body.append(&main);
-    body.append(&sidebar);
+    // The file grid and Places panel share a resizable divider and an animated reveal.
+    let sidebar_revealer = gtk::Revealer::new();
+    sidebar_revealer.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
+    sidebar_revealer.set_transition_duration(120);
+    sidebar_revealer.set_reveal_child(true);
+    sidebar_revealer.set_child(Some(&sidebar));
+    sidebar_revealer.set_hexpand(false);
+
+    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    paned.set_wide_handle(true);
+    paned.set_resize_start_child(true);
+    paned.set_resize_end_child(false);
+    paned.set_shrink_start_child(false);
+    paned.set_shrink_end_child(true);
+    paned.set_start_child(Some(&main));
+    paned.set_end_child(Some(&sidebar_revealer));
+    paned.set_position(644);
+    let sidebar_width = Rc::new(Cell::new(236));
+    let saved_sidebar_width = sidebar_width.clone();
+    let sidebar_for_position = sidebar.clone();
+    paned.connect_position_notify(move |p| {
+        if sidebar_for_position.is_visible() && p.width() > 0 {
+            let width = p.width() - p.position();
+            if width >= 180 {
+                saved_sidebar_width.set(width);
+            }
+        }
+    });
 
     let win = gtk::ApplicationWindow::builder()
         .application(app)
         .title("SQFM")
         .default_width(880)
         .default_height(540)
-        .child(&body)
+        .child(&paned)
         .build();
 
     let fm = Rc::new(Fm {
         win: win.clone(),
+        css: css.clone(),
+        font_size: Cell::new(initial_font_size),
+        paned: paned.clone(),
+        sidebar_revealer: sidebar_revealer.clone(),
+        sidebar_width,
+        leader_pending: Cell::new(false),
         store,
         sel,
         grid: grid.clone(),
@@ -1862,6 +2025,51 @@ fn build(app: &gtk::Application) {
         f.open(path);
     });
 
+    // Accept drops from this file manager and external GTK file managers.
+    let drop_target = gtk::DropTarget::new(
+        glib::Type::INVALID,
+        gdk::DragAction::COPY | gdk::DragAction::MOVE,
+    );
+    drop_target.set_types(&[
+        gio::File::static_type(),
+        gdk::FileList::static_type(),
+    ]);
+    let drop_area = area.clone();
+    drop_target.connect_enter(move |target, _, _| {
+        drop_area.add_css_class("drop-active");
+        let actions = target.actions();
+        if actions.contains(gdk::DragAction::MOVE) {
+            gdk::DragAction::MOVE
+        } else {
+            gdk::DragAction::COPY
+        }
+    });
+    let drop_area = area.clone();
+    drop_target.connect_leave(move |_| drop_area.remove_css_class("drop-active"));
+    let f = fm.clone();
+    let drop_area = area.clone();
+    drop_target.connect_drop(move |target, value, x, y| {
+        drop_area.remove_css_class("drop-active");
+        let files = if let Ok(list) = value.get::<gdk::FileList>() {
+            list.files()
+        } else if let Ok(file) = value.get::<gio::File>() {
+            vec![file]
+        } else {
+            return false;
+        };
+        let paths: Vec<PathBuf> = files.into_iter().filter_map(|file| file.path()).collect();
+        if paths.is_empty() {
+            return false;
+        }
+        let destination = f.drop_destination(x, y);
+        let move_files = target.current_drop()
+            .and_then(|drop| drop.drag())
+            .is_some_and(|drag| drag.selected_action() == gdk::DragAction::MOVE);
+        f.drop_paths(paths, destination, move_files);
+        true
+    });
+    area.add_controller(drop_target);
+
     // Right click: select what is under the pointer, then show the menu.
     let right = gtk::GestureClick::new();
     right.set_button(gdk::BUTTON_SECONDARY);
@@ -1896,10 +2104,51 @@ fn build(app: &gtk::Application) {
     let f = fm.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         use gdk::Key as K;
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+
+        // Global font scaling: Ctrl+Shift++ / Ctrl+Shift+-.
+        if ctrl && shift {
+            match key {
+                K::plus | K::equal | K::KP_Add => {
+                    f.adjust_font(1);
+                    return glib::Propagation::Stop;
+                }
+                K::minus | K::underscore | K::KP_Subtract => {
+                    f.adjust_font(-1);
+                    return glib::Propagation::Stop;
+                }
+                _ => {}
+            }
+        }
+
         if gtk::prelude::GtkWindowExt::focus(&f.win).is_some_and(|w| w.is::<gtk::Text>()) {
             return glib::Propagation::Proceed;
         }
-        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+
+        // Neovim-style leader sequence: press Space, then b.
+        if f.leader_pending.replace(false) {
+            if key == K::b {
+                f.toggle_sidebar();
+            } else {
+                f.status.set_text("Leader cancelled");
+            }
+            return glib::Propagation::Stop;
+        }
+        if key == K::space && !ctrl {
+            f.leader_pending.set(true);
+            f.status.set_text("Leader: press b to toggle sidebar");
+            let weak = Rc::downgrade(&f);
+            glib::timeout_add_local_once(Duration::from_millis(900), move || {
+                if let Some(fm) = weak.upgrade() {
+                    if fm.leader_pending.replace(false) {
+                        fm.status.set_text("Leader timeout");
+                    }
+                }
+            });
+            return glib::Propagation::Stop;
+        }
+
         if ctrl {
             match key {
                 K::h if mods.contains(gdk::ModifierType::SHIFT_MASK) => {
