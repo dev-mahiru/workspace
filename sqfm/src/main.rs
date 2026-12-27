@@ -1974,27 +1974,27 @@ fn build(app: &gtk::Application) {
     details_column.append(&details_title);
     details_column.append(&detail_panel);
 
-    // Keep the Action Center buttons anchored to the same bottom edge as Details.
+    // Keep compact icon-sized Action Center buttons anchored to the bottom.
     let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    action_group.set_hexpand(true);
+    action_group.set_hexpand(false);
     action_group.set_vexpand(true);
     action_group.set_valign(gtk::Align::Fill);
     let action_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     action_spacer.set_vexpand(true);
     action_group.append(&action_spacer);
     for action in [&new, &trash_action] {
-        action.set_hexpand(true);
-        action.set_halign(gtk::Align::Fill);
-        action.set_size_request(-1, 34);
+        action.set_hexpand(false);
+        action.set_halign(gtk::Align::Start);
+        action.set_size_request(34, 34);
         action_group.append(action);
     }
-    hidden.set_hexpand(true);
-    hidden.set_halign(gtk::Align::Fill);
-    hidden.set_size_request(-1, 34);
+    hidden.set_hexpand(false);
+    hidden.set_halign(gtk::Align::Start);
+    hidden.set_size_request(34, 34);
     action_group.append(&hidden);
 
-    let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
-    actions_column.set_size_request(88, -1);
+    let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    actions_column.set_size_request(34, -1);
     actions_column.set_hexpand(false);
     actions_column.set_vexpand(true);
     actions_column.set_valign(gtk::Align::Fill);
