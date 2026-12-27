@@ -334,6 +334,7 @@ impl Fm {
                 fm.go(destination.clone());
             }
         });
+        self.bind_favorite_menu(&button, path.clone());
         self.favorites_box.append(&button);
         self.places.borrow_mut().push((path.clone(), button));
         let mut favorites = self.favorites.borrow_mut();
@@ -341,6 +342,60 @@ impl Fm {
         if persist {
             save_favorites(&favorites);
         }
+        true
+    }
+
+    fn bind_favorite_menu(self: &Rc<Self>, button: &gtk::Button, path: PathBuf) {
+        let gesture = gtk::GestureClick::new();
+        gesture.set_button(gdk::BUTTON_SECONDARY);
+        let fm = self.clone();
+        let anchor = button.clone();
+        gesture.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            fm.favorite_context_menu(&anchor, path.clone());
+        });
+        button.add_controller(gesture);
+    }
+
+    fn favorite_context_menu(self: &Rc<Self>, anchor: &gtk::Button, path: PathBuf) {
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let remove = menu_row("Remove from Favorites", "");
+        let fm = self.clone();
+        remove.connect_clicked(move |button| {
+            close(button);
+            if fm.remove_favorite(&path) {
+                fm.status.set_text("Removed from Favorites");
+            }
+        });
+        list.append(&remove);
+
+        let popover = gtk::Popover::builder()
+            .has_arrow(false)
+            .halign(gtk::Align::Start)
+            .child(&list)
+            .build();
+        popover.set_parent(anchor);
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || popover.unparent());
+        });
+        popover.popup();
+    }
+
+    fn remove_favorite(&self, path: &Path) -> bool {
+        let mut places = self.places.borrow_mut();
+        let Some(index) = places.iter().position(|(saved, _)| saved == path) else {
+            return false;
+        };
+        let (_, button) = places.remove(index);
+        self.favorites_box.remove(&button);
+
+        let mut favorites = self.favorites.borrow_mut();
+        favorites.retain(|saved| saved != path);
+        save_favorites(&favorites);
+        drop(favorites);
+        drop(places);
+        self.mark();
         true
     }
 
@@ -1681,15 +1736,29 @@ fn udisks(action: &str, dev: &str) -> Result<(), String> {
     }
 }
 
-fn favorites_file() -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
+fn favorites_config_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| glib::home_dir().join(".config"));
-    config.join("sqfm").join("favorites")
+        .unwrap_or_else(|| glib::home_dir().join(".config"))
+        .join("sqfm")
 }
 
-fn read_favorites() -> Vec<PathBuf> {
-    fs::read_to_string(favorites_file())
+fn favorites_file() -> PathBuf {
+    favorites_config_dir().join("favorites-v2")
+}
+
+fn legacy_favorites_file() -> PathBuf {
+    favorites_config_dir().join("favorites")
+}
+
+fn read_favorites() -> Option<Vec<PathBuf>> {
+    fs::read_to_string(favorites_file()).ok().map(|content| {
+        content.lines().map(PathBuf::from).filter(|path| path.is_dir()).collect()
+    })
+}
+
+fn read_legacy_favorites() -> Vec<PathBuf> {
+    fs::read_to_string(legacy_favorites_file())
         .map(|content| content.lines().map(PathBuf::from).filter(|path| path.is_dir()).collect())
         .unwrap_or_default()
 }
