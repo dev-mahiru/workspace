@@ -1,7 +1,7 @@
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -37,6 +37,13 @@ entry:focus-within { border-color: #7899c8; }
     line-height: 1; padding: 2px 6px; }
 .hint-text { color: #8e8e99; font-size: 8pt; }
 .command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
+.command-input { background-color: #101014; border: 1px solid #383843;
+    min-height: 32px; padding: 0 8px; }
+.command-prefix { color: #8e8e99; font-family: monospace; font-size: 9pt; padding-right: 1px; }
+.command-input entry { background-color: transparent; border: none; min-height: 30px;
+    margin: 0; padding: 0 2px; }
+.command-input entry:focus-within { background-color: transparent; border: none; }
+
 .command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 0;
     transition: background-color 70ms linear; }
 .command-suggestion:hover { background-color: #303039; }
@@ -85,6 +92,7 @@ paned > separator:hover { background-color: #53535e; }
 .detail-title { color: #f4f4f6; font-weight: 600; }
 .detail-meta { color: #8e8e99; font-size: 8pt; }
 .detail-preview-image { background-color: #131315; border: 1px solid #232329; }
+.detail-preview-image.detail-folder-icon { background-color: transparent; border: none; }
 .menu-row { border: none; min-height: 30px; padding: 0 8px; }
 .menu-row:hover { background-color: #202025; }
 button:focus, .menu-row:focus {
@@ -119,7 +127,7 @@ struct Fm {
     store: gio::ListStore,
     sel: gtk::MultiSelection,
     grid: gtk::GridView,
-    path: gtk::Entry,
+    path_label: gtk::Label,
     status: gtk::Label,
     places: Vec<(PathBuf, gtk::Button)>,
     usb: gtk::Box,
@@ -192,6 +200,8 @@ impl Fm {
     }
 
     fn drop_paths(self: &Rc<Self>, files: Vec<PathBuf>, destination: PathBuf, move_files: bool) {
+        let mut seen = HashSet::new();
+        let files: Vec<PathBuf> = files.into_iter().filter(|path| seen.insert(path.clone())).collect();
         if files.is_empty() {
             return;
         }
@@ -212,7 +222,7 @@ impl Fm {
 
     fn load(&self) {
         let dir = self.dir.borrow().clone();
-        self.path.set_text(&dir.to_string_lossy());
+        self.path_label.set_text(&dir.to_string_lossy());
         let (mut items, msg) = match fs::read_dir(&dir) {
             Ok(entries) => {
                 let items: Vec<Item> = entries
@@ -309,6 +319,11 @@ impl Fm {
 
             self.preview_title.set_text(&name);
             self.preview_meta.set_text(&detail);
+            if dir {
+                self.preview_icon.add_css_class("detail-folder-icon");
+            } else {
+                self.preview_icon.remove_css_class("detail-folder-icon");
+            }
             self.preview_icon.set_widget_name(&path.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
             if is_image {
@@ -356,6 +371,7 @@ impl Fm {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Computer".to_string());
             let item = Item { name: name.clone(), path: dir.clone(), dir: true, size: 0, time: 0 };
+            self.preview_icon.add_css_class("detail-folder-icon");
             self.preview_icon.set_widget_name(&dir.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
             self.preview_icon.set_pixel_size(76);
@@ -696,7 +712,32 @@ impl Fm {
     }
 
     fn command(self: &Rc<Self>, input: &str) {
-        let mut parts = input.trim().splitn(2, char::is_whitespace);
+        let raw = input.trim().trim_start_matches(':').trim();
+        if raw.is_empty() {
+            self.status.set_text("Empty command");
+            return;
+        }
+
+        // Absolute paths and home/environment expressions navigate directly.
+        // A simple :/name remains the existing in-folder filename search.
+        let home_expression = raw.starts_with('~')
+            || raw.starts_with("$HOME")
+            || raw.starts_with("${HOME}")
+            || raw.starts_with("$USER")
+            || raw.starts_with("${USER}");
+        let absolute_path = raw.starts_with('/');
+        let expanded_path = expand_command_path(raw);
+        let nested_absolute_path = absolute_path && raw.trim_start_matches('/').contains('/');
+        if home_expression || nested_absolute_path || (absolute_path && expanded_path.is_dir()) {
+            if expanded_path.is_dir() {
+                self.go(expanded_path);
+            } else {
+                self.status.set_text(&format!("Not a directory: {}", expanded_path.display()));
+            }
+            return;
+        }
+
+        let mut parts = raw.splitn(2, char::is_whitespace);
         let cmd = parts.next().unwrap_or("").trim_start_matches(':');
         let arg = parts.next().unwrap_or("").trim();
         if cmd.starts_with('/') {
@@ -751,7 +792,6 @@ impl Fm {
                 }
             }
             "keymap" | "help" => self.show_keymap(),
-            "" => self.status.set_text("Empty command"),
             _ => self.status.set_text(&format!("Unknown command: {cmd}  (:keymap for help)")),
         }
     }
@@ -782,12 +822,13 @@ impl Fm {
         heading.add_css_class("dim");
         content.append(&heading);
 
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.add_css_class("command-input");
         let prefix = gtk::Label::new(Some(":"));
-        prefix.add_css_class("key-hint");
+        prefix.add_css_class("command-prefix");
         let entry = gtk::Entry::builder()
             .hexpand(true)
-            .placeholder_text("/filename, back, mkdir, keymap …")
+            .placeholder_text("/filename, /path, back, mkdir, keymap …")
             .build();
         row.append(&prefix);
         row.append(&entry);
@@ -831,7 +872,7 @@ impl Fm {
             let trimmed = text.trim();
             let has_argument = trimmed.chars().any(char::is_whitespace);
             let token = trimmed.split_whitespace().next().unwrap_or("");
-            if token.is_empty() || has_argument || token.starts_with('/') {
+            if token.is_empty() || has_argument || token.starts_with('/') || token.starts_with('~') || token.starts_with('$') {
                 completion_for_changed.popdown();
                 return;
             }
@@ -977,7 +1018,7 @@ impl Fm {
             ("Space, then b", "Toggle Places sidebar"),
             ("Drag files", "Move to a folder or current directory"),
             ("Mouse 8 / 9", "Back / forward directory"),
-            (":/NAME", "Find filename in current directory"),
+            (":/NAME", "Find filename; use :/absolute/path to navigate"),
             (":search NAME", "Alias for :/NAME"),
             (":back / :forward / :up", "Directory history / parent"),
             (":home / :refresh / :hidden", "Navigate / reload / toggle hidden"),
@@ -1351,25 +1392,35 @@ fn cleanup_trash(fm: &Rc<Fm>) {
 /// Copy or move `src` into `dir`. Never overwrites: clashes get " (n)".
 fn transfer(src: &Path, dir: &Path, cut: bool) -> io::Result<()> {
     let name = src.file_name().ok_or_else(|| io::Error::other("Bad path"))?;
-    if cut && src.parent() == Some(dir) {
+    let destination_dir = dir.canonicalize()?;
+    let source_path = src.canonicalize()?;
+    let source_parent = src.parent().and_then(|parent| parent.canonicalize().ok());
+
+    // Dropping into the source's own directory must never create "file (1)".
+    // Treat it as a no-op for both MOVE and COPY, including symlinked paths.
+    if source_path == destination_dir
+        || source_parent.as_deref() == Some(destination_dir.as_path())
+    {
         return Ok(());
     }
-    if src.is_dir() && !src.is_symlink() && dir.canonicalize()?.starts_with(src.canonicalize()?) {
+
+    if src.is_dir() && !src.is_symlink() && destination_dir.starts_with(&source_path) {
         return Err(io::Error::other("Cannot paste a folder into itself"));
     }
-    let mut dst = dir.join(name);
+
+    let mut dst = destination_dir.join(name);
     let mut n = 1;
     while dst.symlink_metadata().is_ok() {
         let p = Path::new(name);
         let stem = p.file_stem().unwrap_or(name).to_string_lossy();
         let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        dst = dir.join(format!("{stem} ({n}){ext}"));
+        dst = destination_dir.join(format!("{stem} ({n}){ext}"));
         n += 1;
     }
     if cut {
         match fs::rename(src, &dst) {
             Ok(()) => return Ok(()),
-            Err(e) if e.raw_os_error() != Some(18) => return Err(e), // 18 = other filesystem
+            Err(e) if e.raw_os_error() != Some(18) => return Err(e),
             Err(_) => {}
         }
     }
@@ -1400,6 +1451,23 @@ fn copy_all(src: &Path, dst: &Path) -> io::Result<()> {
     } else {
         Err(io::Error::other("Special file, not copied"))
     }
+}
+
+fn expand_command_path(input: &str) -> PathBuf {
+    let home = glib::home_dir().to_string_lossy().into_owned();
+    let user = std::env::var("USER").unwrap_or_default();
+    let mut expanded = input
+        .replace("${HOME}", &home)
+        .replace("$HOME", &home)
+        .replace("${USER}", &user)
+        .replace("$USER", &user);
+    if expanded == "~" {
+        expanded = home.clone();
+    } else if let Some(rest) = expanded.strip_prefix("~/") {
+        expanded = format!("{home}/{rest}");
+    }
+    let path = PathBuf::from(expanded);
+    if path.is_absolute() { path } else { glib::home_dir().join(path) }
 }
 
 fn human(bytes: u64) -> String {
@@ -1750,13 +1818,10 @@ fn build(app: &gtk::Application) {
         b.add_css_class("toolbar-button");
         b.set_tooltip_text(Some(tip));
         b.set_focus_on_click(false);
+        b.set_size_request(34, 34);
+        b.set_halign(gtk::Align::Start);
         b
     };
-
-    // Compact top navigation and action bar.
-    let back = button("go-previous-symbolic", "Back (Ctrl+H)");
-    let forward = button("go-next-symbolic", "Forward (Ctrl+L)");
-    let up = button("go-up-symbolic", "Parent folder (Backspace)");
     let new = button("folder-new-symbolic", "New folder (Ctrl+Shift+N)");
     let trash_action = button("user-trash-symbolic", "Open Trash");
     let hidden = gtk::ToggleButton::builder()
@@ -1765,27 +1830,8 @@ fn build(app: &gtk::Application) {
         .focus_on_click(false)
         .build();
     hidden.add_css_class("toolbar-button");
-
-    let path = gtk::Entry::builder()
-        .placeholder_text("Path")
-        .hexpand(true)
-        .build();
-    path.add_css_class("address-entry");
-    path.set_tooltip_text(Some("Current directory — edit and press Enter"));
-
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-    header.add_css_class("header");
-    for widget in [
-        back.clone().upcast::<gtk::Widget>(),
-        forward.clone().upcast::<gtk::Widget>(),
-        up.clone().upcast::<gtk::Widget>(),
-        path.clone().upcast::<gtk::Widget>(),
-        new.clone().upcast::<gtk::Widget>(),
-        trash_action.clone().upcast::<gtk::Widget>(),
-        hidden.clone().upcast::<gtk::Widget>(),
-    ] {
-        header.append(&widget);
-    }
+    hidden.set_size_request(34, 34);
+    hidden.set_halign(gtk::Align::Start);
 
     // Main file grid.
     let scroll = gtk::ScrolledWindow::builder()
@@ -1798,21 +1844,30 @@ fn build(app: &gtk::Application) {
     area.add_css_class("file-area");
     area.append(&scroll);
 
-    let status = gtk::Label::builder()
+    let path_label = gtk::Label::builder()
         .xalign(0.0)
         .ellipsize(pango::EllipsizeMode::End)
         .hexpand(true)
         .build();
+    path_label.add_css_class("dim");
+    path_label.set_selectable(false);
+
+    let status = gtk::Label::builder()
+        .xalign(1.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .max_width_chars(32)
+        .build();
     status.add_css_class("dim");
-    let statusbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+
+    let statusbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     statusbar.add_css_class("statusbar");
+    statusbar.append(&path_label);
     statusbar.append(&status);
 
     let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
     main.add_css_class("main-area");
     main.set_hexpand(true);
     main.set_vexpand(true);
-    main.append(&header);
     main.append(&area);
     main.append(&statusbar);
 
@@ -1827,6 +1882,19 @@ fn build(app: &gtk::Application) {
     title.set_xalign(0.0);
     title.add_css_class("sidebar-title");
     sidebar.append(&title);
+
+    let actions_title = gtk::Label::new(Some("ACTIONS"));
+    actions_title.set_xalign(0.0);
+    actions_title.add_css_class("section-label");
+    sidebar.append(&actions_title);
+
+    let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    action_group.set_margin_start(8);
+    action_group.append(&new);
+    action_group.append(&trash_action);
+    action_group.append(&hidden);
+    sidebar.append(&action_group);
+    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     let favorites_title = gtk::Label::new(Some("FAVORITES"));
     favorites_title.set_xalign(0.0);
@@ -1966,7 +2034,7 @@ fn build(app: &gtk::Application) {
         store,
         sel,
         grid: grid.clone(),
-        path,
+        path_label,
         status,
         places,
         usb,
@@ -1984,7 +2052,7 @@ fn build(app: &gtk::Application) {
         busy: Cell::new(false),
     });
 
-    // Place and navigation actions.
+    // Place and sidebar action handlers.
     for (p, b) in &fm.places {
         let (f, p) = (fm.clone(), p.clone());
         b.connect_clicked(move |_| {
@@ -1996,34 +2064,11 @@ fn build(app: &gtk::Application) {
         });
     }
     let f = fm.clone();
-    back.connect_clicked(move |_| f.back());
-    let f = fm.clone();
-    forward.connect_clicked(move |_| f.forward());
-    let f = fm.clone();
-    up.connect_clicked(move |_| f.up());
-    let f = fm.clone();
     new.connect_clicked(move |_| f.mkdir());
     let f = fm.clone();
     trash_action.connect_clicked(move |_| f.open_trash());
     let f = fm.clone();
     fm.hidden.connect_toggled(move |_| f.load());
-
-    let (f, g) = (fm.clone(), grid.clone());
-    fm.path.connect_activate(move |e| {
-        f.go(e.text().as_str().into());
-        g.grab_focus();
-    });
-    let path_keys = gtk::EventControllerKey::new();
-    let (f, g) = (fm.clone(), grid.clone());
-    path_keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gdk::Key::Escape {
-            f.path.set_text(&f.dir.borrow().to_string_lossy());
-            g.grab_focus();
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
-    });
-    fm.path.add_controller(path_keys);
 
     let f = fm.clone();
     fm.sel.connect_selection_changed(move |_, _, _| f.update_preview());
