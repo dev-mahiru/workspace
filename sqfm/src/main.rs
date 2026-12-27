@@ -80,6 +80,15 @@ entry:focus-within { border-color: #658fc3; }
 .place-button.on { background-color: #293443; }
 .place-button.on label { color: #c3dcff; font-weight: 600; }
 .place-button image { min-width: 20px; min-height: 20px; }
+.place-home image { color: #89b4fa; }
+.place-desktop image { color: #a6da95; }
+.place-documents image { color: #eed49f; }
+.place-downloads image { color: #8bd5ca; }
+.place-music image { color: #c6a0f6; }
+.place-pictures image { color: #f5a97f; }
+.place-videos image { color: #ee99a0; }
+.place-trash image { color: #ed8796; }
+.place-computer image, .place-drive image { color: #b8c0d8; }
 .sidebar-separator { background-color: #2b3039; min-height: 1px; margin: 8px 2px; }
 .detail-panel {
     background-color: #20252e;
@@ -94,8 +103,17 @@ gridview > child { padding: 0; border-radius: 9px; }
 gridview > child:hover { background-color: #1c222b; }
 gridview > child:selected { background-color: #263244; }
 gridview > child:selected label { color: #f3f6fb; }
-.cell { padding: 10px 8px; border-radius: 8px; }
+.cell { padding: 12px 9px; border-radius: 8px; }
 .cell label { color: #cbd1db; }
+.cell image.folder-icon { color: #e6e9f0; }
+.cell image.folder-home { color: #89b4fa; }
+.cell image.folder-desktop { color: #a6da95; }
+.cell image.folder-documents { color: #eed49f; }
+.cell image.folder-downloads { color: #8bd5ca; }
+.cell image.folder-music { color: #c6a0f6; }
+.cell image.folder-pictures { color: #f5a97f; }
+.cell image.folder-videos { color: #ee99a0; }
+.cell image.folder-trash { color: #ed8796; }
 .rename-frame { background-color: #191d24; border: 1px solid #2b3039; padding: 4px; }
 .rename-frame > label { color: #f0f2f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
 .rename-entry { background-color: #111318; border: 1px solid #2b3039; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
@@ -265,7 +283,7 @@ impl Fm {
         }
         for d in &list {
             let tip = format!("{} ({})\nRight-click to eject", d.name, d.dev);
-            let b = sidebar_button("drive-removable-media", &d.name, &tip);
+            let b = sidebar_button("drive-removable-media-symbolic", &d.name, &tip);
             let (fm, drive) = (self.clone(), d.clone());
             b.connect_clicked(move |_| fm.open_drive(drive.clone()));
             let right = gtk::GestureClick::new();
@@ -1313,23 +1331,39 @@ fn guess_type(name: &str) -> (glib::GString, bool) {
 fn icon_for(item: &Item) -> gio::Icon {
     if item.dir {
         let name = if item.path == glib::home_dir() {
-            "user-home"
+            "user-home-symbolic"
         } else {
             match item.name.to_ascii_lowercase().as_str() {
-                "desktop" => "user-desktop",
-                "documents" => "folder-documents",
-                "downloads" => "folder-download",
-                "music" => "folder-music",
-                "pictures" | "photos" | "screenshots" => "folder-pictures",
-                "videos" => "folder-videos",
-                "trash" => "user-trash",
-                _ => "folder",
+                "desktop" => "user-desktop-symbolic",
+                "documents" => "folder-documents-symbolic",
+                "downloads" => "folder-download-symbolic",
+                "music" => "folder-music-symbolic",
+                "pictures" | "photos" | "screenshots" => "folder-pictures-symbolic",
+                "videos" => "folder-videos-symbolic",
+                "trash" => "user-trash-symbolic",
+                _ => "folder-symbolic",
             }
         };
         return gio::ThemedIcon::new(name).upcast();
     }
     let (kind, _) = guess_type(&item.name);
-    gio::content_type_get_icon(&kind)
+    gio::content_type_get_symbolic_icon(&kind)
+}
+
+fn folder_color_class(item: &Item) -> &'static str {
+    if item.path == glib::home_dir() {
+        return "folder-home";
+    }
+    match item.name.to_ascii_lowercase().as_str() {
+        "desktop" => "folder-desktop",
+        "documents" => "folder-documents",
+        "downloads" => "folder-downloads",
+        "music" => "folder-music",
+        "pictures" | "photos" | "screenshots" => "folder-pictures",
+        "videos" => "folder-videos",
+        "trash" => "folder-trash",
+        _ => "folder-icon",
+    }
 }
 
 fn menu_row(label: &str, hint: &str) -> gtk::Button {
@@ -1428,6 +1462,20 @@ fn sidebar_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
         .focus_on_click(false)
         .build();
     button.add_css_class("place-button");
+    let accent = match icon {
+        "user-home-symbolic" => "place-home",
+        "user-desktop-symbolic" => "place-desktop",
+        "folder-documents-symbolic" => "place-documents",
+        "folder-download-symbolic" => "place-downloads",
+        "folder-music-symbolic" => "place-music",
+        "folder-pictures-symbolic" => "place-pictures",
+        "folder-videos-symbolic" => "place-videos",
+        "user-trash-symbolic" => "place-trash",
+        "drive-harddisk-symbolic" => "place-computer",
+        "drive-removable-media-symbolic" => "place-drive",
+        _ => "place-documents",
+    };
+    button.add_css_class(accent);
     button
 }
 
@@ -1485,10 +1533,10 @@ fn grid_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, o| {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        cell.set_size_request(112, -1);
+        cell.set_size_request(144, -1);
         cell.add_css_class("cell");
         let image = gtk::Image::new();
-        image.set_size_request(-1, 64);
+        image.set_size_request(-1, 96);
         image.set_vexpand(true);
         image.set_valign(gtk::Align::End);
         let label = gtk::Label::builder()
@@ -1511,8 +1559,21 @@ fn grid_factory() -> gtk::SignalListItemFactory {
         let item = obj.borrow::<Item>();
         let cell = li.child().unwrap();
         let image = cell.first_child().and_downcast::<gtk::Image>().unwrap();
-        show_icon(&image, &item, 52, 64);
-        if item.dir { image.remove_css_class("file") } else { image.add_css_class("file") }
+        show_icon(&image, &item, if item.dir { 88 } else { 56 }, 78);
+        for class in [
+            "folder-icon", "folder-home", "folder-desktop", "folder-documents",
+            "folder-downloads", "folder-music", "folder-pictures", "folder-videos",
+            "folder-trash",
+        ] {
+            image.remove_css_class(class);
+        }
+        if item.dir {
+            image.remove_css_class("file");
+            image.add_css_class("folder-icon");
+            image.add_css_class(folder_color_class(&item));
+        } else {
+            image.add_css_class("file");
+        }
         cell.last_child().and_downcast::<gtk::Label>().unwrap().set_text(&item.name);
         cell.set_tooltip_text(Some(&item.name));
         cell.set_widget_name(&li.position().to_string());
@@ -1603,7 +1664,7 @@ fn build(app: &gtk::Application) {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let sel = gtk::MultiSelection::new(Some(store.clone()));
     let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory()));
-    grid.set_max_columns(4);
+    grid.set_max_columns(3);
     grid.set_min_columns(2);
 
     let button = |icon: &str, tip: &str| {
@@ -1696,15 +1757,15 @@ fn build(app: &gtk::Application) {
     let trash_dir = trash_files_dir();
     let _ = fs::create_dir_all(&trash_dir);
     let wanted = [
-        (Some(glib::home_dir()), "user-home", "Home"),
-        (xdg(U::Desktop), "user-desktop", "Desktop"),
-        (xdg(U::Documents), "folder-documents", "Documents"),
-        (xdg(U::Downloads), "folder-download", "Downloads"),
-        (xdg(U::Music), "folder-music", "Music"),
-        (xdg(U::Pictures), "folder-pictures", "Pictures"),
-        (xdg(U::Videos), "folder-videos", "Videos"),
-        (Some(trash_dir), "user-trash", "Trash"),
-        (Some(PathBuf::from("/")), "drive-harddisk", "Computer"),
+        (Some(glib::home_dir()), "user-home-symbolic", "Home"),
+        (xdg(U::Desktop), "user-desktop-symbolic", "Desktop"),
+        (xdg(U::Documents), "folder-documents-symbolic", "Documents"),
+        (xdg(U::Downloads), "folder-download-symbolic", "Downloads"),
+        (xdg(U::Music), "folder-music-symbolic", "Music"),
+        (xdg(U::Pictures), "folder-pictures-symbolic", "Pictures"),
+        (xdg(U::Videos), "folder-videos-symbolic", "Videos"),
+        (Some(trash_dir), "user-trash-symbolic", "Trash"),
+        (Some(PathBuf::from("/")), "drive-harddisk-symbolic", "Computer"),
     ];
 
     let mut places = Vec::new();
