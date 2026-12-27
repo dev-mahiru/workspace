@@ -1883,19 +1883,6 @@ fn build(app: &gtk::Application) {
     title.add_css_class("sidebar-title");
     sidebar.append(&title);
 
-    let actions_title = gtk::Label::new(Some("ACTIONS"));
-    actions_title.set_xalign(0.0);
-    actions_title.add_css_class("section-label");
-    sidebar.append(&actions_title);
-
-    let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    action_group.set_margin_start(8);
-    action_group.append(&new);
-    action_group.append(&trash_action);
-    action_group.append(&hidden);
-    sidebar.append(&action_group);
-    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-
     let favorites_title = gtk::Label::new(Some("FAVORITES"));
     favorites_title.set_xalign(0.0);
     favorites_title.add_css_class("section-label");
@@ -1976,6 +1963,20 @@ fn build(app: &gtk::Application) {
     detail_panel.add_css_class("detail-panel");
     detail_panel.append(&preview_row);
     sidebar.append(&detail_panel);
+
+    // Keep the action center pinned at the bottom, immediately after Details.
+    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let actions_title = gtk::Label::new(Some("ACTION CENTER"));
+    actions_title.set_xalign(0.0);
+    actions_title.add_css_class("section-label");
+    sidebar.append(&actions_title);
+
+    let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    action_group.set_margin_start(8);
+    action_group.append(&new);
+    action_group.append(&trash_action);
+    action_group.append(&hidden);
+    sidebar.append(&action_group);
 
     // The file grid and Places panel share a resizable divider and an animated reveal.
     let sidebar_revealer = gtk::Revealer::new();
