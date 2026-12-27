@@ -335,10 +335,23 @@ impl Fm {
             }
         });
         self.bind_favorite_menu(&button, path.clone());
-        self.favorites_box.append(&button);
-        self.places.borrow_mut().push((path.clone(), button));
+
+        // Insert new favorites immediately before Trash. If Trash was removed,
+        // use Computer as the stable lower boundary; otherwise append as fallback.
+        let mut places = self.places.borrow_mut();
+        let trash = trash_files_dir();
+        let insert_at = places.iter().position(|(saved, _)| saved == &trash)
+            .or_else(|| places.iter().position(|(saved, _)| saved.as_path() == Path::new("/")))
+            .unwrap_or(places.len());
+        let sibling = insert_at.checked_sub(1)
+            .and_then(|index| places.get(index).map(|(_, button)| button.clone()));
+        self.favorites_box.insert_child_after(&button, sibling.as_ref());
+        places.insert(insert_at, (path.clone(), button));
+        drop(places);
+
         let mut favorites = self.favorites.borrow_mut();
-        favorites.push(path);
+        let favorite_index = insert_at.min(favorites.len());
+        favorites.insert(favorite_index, path);
         if persist {
             save_favorites(&favorites);
         }
