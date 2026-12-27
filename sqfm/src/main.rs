@@ -1974,10 +1974,14 @@ fn build(app: &gtk::Application) {
     details_column.append(&details_title);
     details_column.append(&detail_panel);
 
-    // Stack actions in one full-width vertical column; never wrap into extra columns.
+    // Keep the Action Center buttons anchored to the same bottom edge as Details.
     let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
     action_group.set_hexpand(true);
-    action_group.set_valign(gtk::Align::End);
+    action_group.set_vexpand(true);
+    action_group.set_valign(gtk::Align::Fill);
+    let action_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    action_spacer.set_vexpand(true);
+    action_group.append(&action_spacer);
     for action in [&new, &trash_action] {
         action.set_hexpand(true);
         action.set_halign(gtk::Align::Fill);
