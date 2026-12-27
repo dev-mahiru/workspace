@@ -1975,16 +1975,23 @@ fn build(app: &gtk::Application) {
     actions_title.set_xalign(0.0);
     actions_title.add_css_class("sidebar-bottom-title");
 
-    let action_group = gtk::Grid::new();
-    action_group.set_column_spacing(2);
-    action_group.set_row_spacing(2);
-    action_group.set_halign(gtk::Align::Center);
-    action_group.attach(&new, 0, 0, 1, 1);
-    action_group.attach(&trash_action, 1, 0, 1, 1);
-    action_group.attach(&hidden, 0, 1, 1, 1);
+    // Stack actions in one full-width vertical column; never wrap into extra columns.
+    let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    action_group.set_hexpand(true);
+    for action in [&new, &trash_action] {
+        action.set_hexpand(true);
+        action.set_halign(gtk::Align::Fill);
+        action.set_size_request(-1, 34);
+        action_group.append(action);
+    }
+    hidden.set_hexpand(true);
+    hidden.set_halign(gtk::Align::Fill);
+    hidden.set_size_request(-1, 34);
+    action_group.append(&hidden);
 
     let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
     actions_column.set_size_request(88, -1);
+    actions_column.set_hexpand(false);
     actions_column.append(&actions_title);
     actions_column.append(&action_group);
 
