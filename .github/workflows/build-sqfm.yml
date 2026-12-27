@@ -3,6 +3,9 @@ name: Build sqfm
 on:
   push:
     branches: [build/sqfm]
+    paths:
+      - "sqfm/**"
+      - ".github/workflows/build-sqfm.yml"
   workflow_dispatch:
 
 permissions:
@@ -11,6 +14,9 @@ permissions:
 jobs:
   linux-x86_64:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sqfm
     steps:
       - uses: actions/checkout@v4
       - name: Install GTK4 development libraries
@@ -19,6 +25,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Resolve dependencies
+        run: cargo generate-lockfile
       - name: Build release binary
         run: cargo build --release --locked
       - name: Verify binary
@@ -26,6 +34,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sqfm-linux-x86_64
-          path: target/release/sqfm
+          path: sqfm/target/release/sqfm
           if-no-files-found: error
           retention-days: 14
