@@ -21,25 +21,26 @@ button { border: none; min-width: 30px; min-height: 30px; padding: 0;
 button:hover { background-color: #202025; }
 button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
-entry { background-color: #101014; border: 1px solid #303039; min-height: 28px;
+entry { background-color: #101014; border: 0.5px solid #303039; min-height: 28px;
     margin: 5px 6px 3px; padding: 0 8px; caret-color: #a9caff;
     transition: background-color 90ms linear, border-color 90ms linear; }
 entry:focus-within { border-color: #7899c8; }
-.address-entry { background-color: #09090d; border: 1px solid #383843;
+.address-entry { background-color: #09090d; border: 0.5px solid #383843;
     min-height: 30px; margin: 2px 3px; padding: 0 10px; caret-color: #b7d4ff; }
 .address-entry:focus-within { background-color: #07070b; border-color: #86a9da; }
-.rename-frame { background-color: #1c1c20; border: 1px solid #232329; padding: 4px; }
+.rename-frame { background-color: #1c1c20; border: 0.5px solid #232329; padding: 4px; }
 .rename-frame > label { color: #f4f4f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
-.rename-entry { background-color: #131315; border: 1px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
+.rename-entry { background-color: #131315; border: 0.5px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
 .rename-entry:focus-within { border-color: #6e8eb8; }
-.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 0;
+.key-hint { background-color: #131315; border: 0.5px solid #232329; border-radius: 0;
     color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
     line-height: 1; padding: 2px 6px; }
 .hint-text { color: #8e8e99; font-size: 8pt; }
-.command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
-.command-input { background-color: #101014; border: 1px solid #383843;
+.command-suggestions { background-color: #24242a; border: 0.5px solid #3a3a44; padding: 3px; }
+.command-input { background-color: #101014; border: 0.5px solid #f4f4f6;
     min-height: 32px; padding: 0 8px; }
-.command-prefix { color: #8e8e99; font-family: monospace; font-size: 9pt; padding-right: 1px; }
+.command-input:focus-within { border-color: #ffffff; }
+.command-prefix { color: #f4f4f6; font-family: monospace; font-size: 9pt; padding-right: 1px; }
 .command-input entry { background-color: transparent; border: none; min-height: 30px;
     margin: 0; padding: 0 2px; }
 .command-input entry:focus-within { background-color: transparent; border: none; }
@@ -56,7 +57,7 @@ gridview > child:selected { background-color: #24242a; }
 gridview > child:selected label { color: #f4f4f6; }
 .cell { padding: 6px; }
 popovers { background-color: #1c1c20; }
-popover > contents { background-color: #1c1c20; border: 1px solid #232329; padding: 3px; }
+popover > contents { background-color: #1c1c20; border: 0.5px solid #232329; padding: 3px; }
 popover button { min-height: 28px; padding: 0 10px; }
 popover separator { background-color: #232329; min-height: 1px; margin: 3px 0; }
 .file { color: #8e8e99; }
@@ -65,12 +66,12 @@ popover separator { background-color: #232329; min-height: 1px; margin: 3px 0; }
 .rail separator { background-color: #232329; min-height: 1px; }
 .dim { color: #8e8e99; font-size: 8pt; }
 selection { background-color: #3584e4; }
-tooltip { background-color: #24242a; border: 1px solid #232329; }
+tooltip { background-color: #24242a; border: 0.5px solid #232329; }
 scrollbar slider { background-color: #2b2b33; }
 
 /* New layout surfaces, using the previous build's original palette. */
 .main-area { background-color: #131315; }
-.header { background-color: #1c1c20; border-bottom: 1px solid #232329; padding: 5px 8px; }
+.header { background-color: #1c1c20; border-bottom: 0.5px solid #232329; padding: 5px 8px; }
 .toolbar-button { border: none; min-width: 30px; min-height: 30px; padding: 0;
     transition: background-color 80ms linear; }
 .place-button, .menu-row, gridview > child {
@@ -78,20 +79,22 @@ scrollbar slider { background-color: #2b2b33; }
 }
 paned > separator { background-color: #131315; min-width: 5px; }
 paned > separator:hover { background-color: #53535e; }
-.file-area { border: 1px solid transparent; transition: border-color 90ms linear; }
-.file-area.drop-active { border: 1px dashed #7899c8; }
-.statusbar { background-color: #1c1c20; border-top: 1px solid #232329; padding: 5px 10px; }
-.sidebar { background-color: #1c1c20; border-left: 1px solid #232329;
+.file-area { border: 0.5px solid transparent; transition: border-color 90ms linear; }
+.file-area.drop-active { border: 0.5px dashed #7899c8; }
+.statusbar { background-color: #1c1c20; border-top: 0.5px solid #232329; padding: 5px 10px; }
+.sidebar { background-color: #1c1c20; border-left: 0.5px solid #232329;
     min-width: 190px; padding: 10px 8px; }
 .sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
 .section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
 .place-button.on { background-color: #24242a; }
 .place-button.on label, .place-button.on image { color: #3584e4; }
-.detail-panel { background-color: #1c1c20; border: 1px solid #232329; padding: 8px; }
+.detail-panel { background-color: #1c1c20; border: 0.5px solid #232329; padding: 5px; }
+.sidebar-bottom-title { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 4px 2px; }
+.sidebar-bottom-separator { background-color: #232329; min-width: 0.5px; }
 .detail-title { color: #f4f4f6; font-weight: 600; }
 .detail-meta { color: #8e8e99; font-size: 8pt; }
-.detail-preview-image { background-color: #131315; border: 1px solid #232329; }
+.detail-preview-image { background-color: #131315; border: 0.5px solid #232329; }
 .detail-preview-image.detail-folder-icon { background-color: transparent; border: none; }
 .menu-row { border: none; min-height: 30px; padding: 0 8px; }
 .menu-row:hover { background-color: #202025; }
@@ -327,8 +330,8 @@ impl Fm {
             self.preview_icon.set_widget_name(&path.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
             if is_image {
-                self.preview_icon.set_pixel_size(96);
-                self.preview_icon.set_size_request(96, 96);
+                self.preview_icon.set_pixel_size(56);
+                self.preview_icon.set_size_request(56, 56);
                 let key = (path.clone(), modified);
                 if let Some(texture) = THUMBS.with(|cache| cache.borrow().get(&key).cloned()) {
                     self.preview_icon.set_paintable(Some(&texture));
@@ -362,8 +365,8 @@ impl Fm {
                     });
                 }
             } else {
-                self.preview_icon.set_pixel_size(if dir { 76 } else { 64 });
-                self.preview_icon.set_size_request(76, 76);
+                self.preview_icon.set_pixel_size(if dir { 56 } else { 48 });
+                self.preview_icon.set_size_request(56, 56);
             }
         } else {
             let dir = self.dir.borrow().clone();
@@ -374,8 +377,8 @@ impl Fm {
             self.preview_icon.add_css_class("detail-folder-icon");
             self.preview_icon.set_widget_name(&dir.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
-            self.preview_icon.set_pixel_size(76);
-            self.preview_icon.set_size_request(76, 76);
+            self.preview_icon.set_pixel_size(56);
+            self.preview_icon.set_size_request(56, 56);
             self.preview_title.set_text(&name);
             self.preview_meta.set_text(&format!(
                 "Current folder\nItems: {}\n{}",
@@ -1925,14 +1928,10 @@ fn build(app: &gtk::Application) {
     sidebar.append(&spacer);
 
     sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let details_title = gtk::Label::new(Some("DETAILS"));
-    details_title.set_xalign(0.0);
-    details_title.add_css_class("section-label");
-    sidebar.append(&details_title);
 
     let preview_icon = gtk::Image::new();
-    preview_icon.set_pixel_size(96);
-    preview_icon.set_size_request(96, 96);
+    preview_icon.set_pixel_size(56);
+    preview_icon.set_size_request(56, 56);
     preview_icon.set_valign(gtk::Align::Center);
     preview_icon.set_halign(gtk::Align::Center);
     preview_icon.add_css_class("detail-preview-image");
@@ -1947,36 +1946,57 @@ fn build(app: &gtk::Application) {
         .xalign(0.0)
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
-        .max_width_chars(16)
+        .max_width_chars(14)
         .build();
     preview_meta.add_css_class("detail-meta");
 
-    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 3);
     preview_text.set_hexpand(true);
-    preview_text.set_size_request(84, -1);
     preview_text.append(&preview_title);
     preview_text.append(&preview_meta);
-    let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    preview_row.append(&preview_text);
-    preview_row.append(&preview_icon);
+    let preview_column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    preview_column.set_hexpand(true);
+    preview_column.append(&preview_icon);
+    preview_column.append(&preview_text);
+
     let detail_panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
     detail_panel.add_css_class("detail-panel");
-    detail_panel.append(&preview_row);
-    sidebar.append(&detail_panel);
+    detail_panel.append(&preview_column);
 
-    // Keep the action center pinned at the bottom, immediately after Details.
-    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let details_column = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    details_column.set_hexpand(true);
+    let details_title = gtk::Label::new(Some("DETAILS"));
+    details_title.set_xalign(0.0);
+    details_title.add_css_class("sidebar-bottom-title");
+    details_column.append(&details_title);
+    details_column.append(&detail_panel);
+
     let actions_title = gtk::Label::new(Some("ACTION CENTER"));
     actions_title.set_xalign(0.0);
-    actions_title.add_css_class("section-label");
-    sidebar.append(&actions_title);
+    actions_title.add_css_class("sidebar-bottom-title");
 
-    let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    action_group.set_margin_start(8);
-    action_group.append(&new);
-    action_group.append(&trash_action);
-    action_group.append(&hidden);
-    sidebar.append(&action_group);
+    let action_group = gtk::Grid::new();
+    action_group.set_column_spacing(2);
+    action_group.set_row_spacing(2);
+    action_group.set_halign(gtk::Align::Center);
+    action_group.attach(&new, 0, 0, 1, 1);
+    action_group.attach(&trash_action, 1, 0, 1, 1);
+    action_group.attach(&hidden, 0, 1, 1, 1);
+
+    let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    actions_column.set_size_request(88, -1);
+    actions_column.append(&actions_title);
+    actions_column.append(&action_group);
+
+    // Details and Action Center share the same bottom row, side by side.
+    let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    bottom_row.set_hexpand(true);
+    bottom_row.append(&details_column);
+    let bottom_divider = gtk::Separator::new(gtk::Orientation::Vertical);
+    bottom_divider.add_css_class("sidebar-bottom-separator");
+    bottom_row.append(&bottom_divider);
+    bottom_row.append(&actions_column);
+    sidebar.append(&bottom_row);
 
     // The file grid and Places panel share a resizable divider and an animated reveal.
     let sidebar_revealer = gtk::Revealer::new();
