@@ -1042,12 +1042,12 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
         .build();
 
     if title == "Rename" {
-        // GtkFrame's label widget interrupts the top border and centers the title.
+        // GtkFrame's label widget interrupts the top border at the upper-left.
         let heading = gtk::Label::new(Some(" rename "));
-        heading.set_halign(gtk::Align::Center);
+        heading.set_halign(gtk::Align::Start);
         let frame = gtk::Frame::new(None);
         frame.set_label_widget(Some(&heading));
-        frame.set_label_align(0.5);
+        frame.set_label_align(0.0);
         frame.add_css_class("rename-frame");
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let hint = gtk::Label::new(Some("esc to close"));
