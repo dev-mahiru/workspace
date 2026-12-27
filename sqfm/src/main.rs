@@ -30,6 +30,9 @@ entry:focus-within { border-color: #6e8eb8; }
     color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
     line-height: 1; padding: 2px 6px; }
 .hint-text { color: #8e8e99; font-size: 8pt; }
+.command-suggestions { background-color: #131315; border: 1px solid #232329; padding: 3px; }
+.command-suggestion { min-height: 26px; padding: 0 8px; }
+.command-suggestion:hover { background-color: #202025; }
 gridview { padding: 4px; }
 gridview > child { padding: 0; }
 gridview > child:hover { background-color: #202025; }
@@ -519,6 +522,12 @@ impl Fm {
     }
 
     fn command_prompt(self: &Rc<Self>) {
+        const COMMANDS: &[&str] = &[
+            "back", "delete", "empty-trash", "find", "forward", "help", "hidden",
+            "home", "keymap", "mkdir", "new", "open", "refresh", "rename",
+            "restore", "search", "trash", "up",
+        ];
+
         let win = gtk::Window::builder()
             .title("Command")
             .transient_for(&self.win)
@@ -530,8 +539,8 @@ impl Fm {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
         content.set_margin_top(12);
         content.set_margin_bottom(12);
-        content.set_margin_start(14);
-        content.set_margin_end(14);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
 
         let heading = gtk::Label::new(Some("COMMAND"));
         heading.set_xalign(0.0);
@@ -543,12 +552,71 @@ impl Fm {
         prefix.add_css_class("key-hint");
         let entry = gtk::Entry::builder()
             .hexpand(true)
-            .placeholder_text(" /filename, back, mkdir, keymap …")
+            .placeholder_text("/filename, back, mkdir, keymap …")
             .build();
         row.append(&prefix);
         row.append(&entry);
         content.append(&row);
+
+        // Live command suggestions. Tab cycles matching commands; clicking one selects it.
+        let suggestions = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        suggestions.add_css_class("command-suggestions");
+        suggestions.set_visible(false);
+        content.append(&suggestions);
+
+        let footer = gtk::Label::new(Some("Tab complete · Enter run · Esc close"));
+        footer.set_halign(gtk::Align::End);
+        footer.add_css_class("dim");
+        content.append(&footer);
         win.set_child(Some(&content));
+
+        let completion_prefix = Rc::new(RefCell::new(String::new()));
+        let completion_index = Rc::new(Cell::new(0usize));
+        let completing = Rc::new(Cell::new(false));
+
+        let list = suggestions.clone();
+        let prefix_state = completion_prefix.clone();
+        let index_state = completion_index.clone();
+        let completing_state = completing.clone();
+        entry.connect_changed(move |e| {
+            let text = e.text().to_string();
+            if !completing_state.get() {
+                let token = text.trim().split_whitespace().next().unwrap_or("").to_string();
+                *prefix_state.borrow_mut() = token;
+                index_state.set(0);
+            }
+
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+
+            let trimmed = text.trim();
+            let has_argument = trimmed.chars().any(char::is_whitespace);
+            let token = trimmed.split_whitespace().next().unwrap_or("");
+            if token.is_empty() || has_argument || token.starts_with('/') {
+                list.set_visible(false);
+                return;
+            }
+
+            let matches: Vec<&str> = COMMANDS.iter().copied()
+                .filter(|name| name.starts_with(token))
+                .collect();
+
+            for candidate in matches {
+                let button = gtk::Button::with_label(candidate);
+                button.add_css_class("command-suggestion");
+                let target = e.clone();
+                let name = candidate.to_string();
+                button.connect_clicked(move |_| {
+                    let suffix = if name == "search" || name == "find" { " " } else { "" };
+                    target.set_text(&format!("{name}{suffix}"));
+                    target.set_position(-1);
+                    target.grab_focus();
+                });
+                list.append(&button);
+            }
+            list.set_visible(list.first_child().is_some());
+        });
 
         let fm = self.clone();
         let w = win.clone();
@@ -564,10 +632,46 @@ impl Fm {
         let keys = gtk::EventControllerKey::new();
         let w = win.clone();
         let grid = self.grid.clone();
+        let target = entry.clone();
+        let prefix_state = completion_prefix.clone();
+        let index_state = completion_index.clone();
+        let completing_state = completing.clone();
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 w.close();
                 grid.grab_focus();
+                return glib::Propagation::Stop;
+            }
+
+            if key == gdk::Key::Tab {
+                let prefix = prefix_state.borrow().clone();
+                let matches: Vec<&str> = COMMANDS.iter().copied()
+                    .filter(|name| name.starts_with(&prefix))
+                    .collect();
+                if matches.is_empty() {
+                    return glib::Propagation::Proceed;
+                }
+
+                let index = index_state.get() % matches.len();
+                let candidate = matches[index];
+                index_state.set(index + 1);
+
+                let current = target.text().to_string();
+                let rest = current.split_once(char::is_whitespace)
+                    .map(|(_, rest)| rest.trim_start().to_string())
+                    .unwrap_or_default();
+                let suffix = if !rest.is_empty() {
+                    format!(" {rest}")
+                } else if candidate == "search" || candidate == "find" {
+                    " ".to_string()
+                } else {
+                    String::new()
+                };
+
+                completing_state.set(true);
+                target.set_text(&format!("{candidate}{suffix}"));
+                target.set_position(-1);
+                completing_state.set(false);
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -588,10 +692,10 @@ impl Fm {
             .build();
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        content.set_margin_top(14);
+        content.set_margin_top(12);
         content.set_margin_bottom(12);
-        content.set_margin_start(16);
-        content.set_margin_end(16);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
 
         let heading = gtk::Label::new(Some("KEYBINDINGS"));
         heading.set_xalign(0.0);
