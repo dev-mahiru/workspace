@@ -1730,7 +1730,7 @@ fn build(app: &gtk::Application) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_property("gtk-cursor-blink", true);
         settings.set_property("gtk-cursor-blink-time", 820i32);
-        settings.set_property("gtk-cursor-aspect-ratio", 0.08f32);
+        settings.set_property("gtk-cursor-aspect-ratio", 0.08f64);
     }
     gtk::style_context_add_provider_for_display(
         &gdk::Display::default().expect("no display"),
