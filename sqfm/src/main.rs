@@ -85,7 +85,7 @@ paned > separator:hover { background-color: #53535e; }
 .file-area.drop-active { border: 0.5px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 0.5px solid #232329; padding: 5px 10px; }
 .sidebar { background-color: #1c1c20; border-left: 0.5px solid #232329;
-    min-width: 190px; padding: 10px 8px; }
+    min-width: 190px; padding: 8px; }
 .sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
 .section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
@@ -1976,6 +1976,7 @@ fn build(app: &gtk::Application) {
     // Stack actions in one full-width vertical column; never wrap into extra columns.
     let action_group = gtk::Box::new(gtk::Orientation::Vertical, 2);
     action_group.set_hexpand(true);
+    action_group.set_valign(gtk::Align::End);
     for action in [&new, &trash_action] {
         action.set_hexpand(true);
         action.set_halign(gtk::Align::Fill);
@@ -1990,6 +1991,8 @@ fn build(app: &gtk::Application) {
     let actions_column = gtk::Box::new(gtk::Orientation::Vertical, 3);
     actions_column.set_size_request(88, -1);
     actions_column.set_hexpand(false);
+    actions_column.set_vexpand(true);
+    actions_column.set_valign(gtk::Align::Fill);
     actions_column.append(&action_group);
 
     // Details and Action Center share the same bottom row, side by side.
