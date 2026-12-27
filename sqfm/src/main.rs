@@ -75,7 +75,7 @@ paned > separator:hover { background-color: #53535e; }
 .file-area.drop-active { border: 1px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 1px solid #232329; padding: 5px 10px; }
 .sidebar { background-color: #1c1c20; border-left: 1px solid #232329;
-    min-width: 232px; padding: 10px 8px; }
+    min-width: 190px; padding: 10px 8px; }
 .sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
 .section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
@@ -312,8 +312,8 @@ impl Fm {
             self.preview_icon.set_widget_name(&path.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
             if is_image {
-                self.preview_icon.set_pixel_size(104);
-                self.preview_icon.set_size_request(104, 104);
+                self.preview_icon.set_pixel_size(96);
+                self.preview_icon.set_size_request(96, 96);
                 let key = (path.clone(), modified);
                 if let Some(texture) = THUMBS.with(|cache| cache.borrow().get(&key).cloned()) {
                     self.preview_icon.set_paintable(Some(&texture));
@@ -1622,7 +1622,7 @@ fn grid_factory(store: &gio::ListStore) -> gtk::SignalListItemFactory {
             let files = gdk::FileList::from_array(std::slice::from_ref(&file));
             let list_provider = gdk::ContentProvider::for_value(&files.to_value());
             let file_provider = gdk::ContentProvider::for_value(&file.to_value());
-            let uri_bytes = glib::Bytes::from_owned(format!("{}\\r\\n", file.uri()).into_bytes());
+            let uri_bytes = glib::Bytes::from_owned(format!("{}\r\n", file.uri()).into_bytes());
             let uri_provider = gdk::ContentProvider::for_bytes("text/uri-list", &uri_bytes);
             Some(gdk::ContentProvider::new_union(&[
                 list_provider,
@@ -1819,7 +1819,7 @@ fn build(app: &gtk::Application) {
     // Right-side Places panel, sized like a compact conversation sidebar.
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 3);
     sidebar.add_css_class("sidebar");
-    sidebar.set_size_request(236, -1);
+    sidebar.set_size_request(190, -1);
     sidebar.set_hexpand(false);
 
     let title = gtk::Label::new(Some("Places"));
@@ -1875,8 +1875,8 @@ fn build(app: &gtk::Application) {
     sidebar.append(&details_title);
 
     let preview_icon = gtk::Image::new();
-    preview_icon.set_pixel_size(104);
-    preview_icon.set_size_request(104, 104);
+    preview_icon.set_pixel_size(96);
+    preview_icon.set_size_request(96, 96);
     preview_icon.set_valign(gtk::Align::Center);
     preview_icon.set_halign(gtk::Align::Center);
     preview_icon.add_css_class("detail-preview-image");
@@ -1897,7 +1897,7 @@ fn build(app: &gtk::Application) {
 
     let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 5);
     preview_text.set_hexpand(true);
-    preview_text.set_size_request(94, -1);
+    preview_text.set_size_request(84, -1);
     preview_text.append(&preview_title);
     preview_text.append(&preview_meta);
     let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -1927,9 +1927,9 @@ fn build(app: &gtk::Application) {
     paned.set_position(644);
     let sidebar_width = Rc::new(Cell::new(236));
     let saved_sidebar_width = sidebar_width.clone();
-    let sidebar_for_position = sidebar.clone();
+    let revealer_for_position = sidebar_revealer.clone();
     paned.connect_position_notify(move |p| {
-        if sidebar_for_position.is_visible() && p.width() > 0 {
+        if revealer_for_position.reveals_child() && p.width() > 0 {
             let width = p.width() - p.position();
             if width >= 180 {
                 saved_sidebar_width.set(width);
