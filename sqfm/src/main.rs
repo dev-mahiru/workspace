@@ -264,7 +264,7 @@ impl Fm {
             ("Select all", "Ctrl+A", |f| {
                 f.sel.select_all();
             }),
-            ("Hidden files", "Ctrl+H", |f| f.hidden.set_active(!f.hidden.is_active())),
+            ("Hidden files", "Ctrl+Shift+H", |f| f.hidden.set_active(!f.hidden.is_active())),
             ("Refresh", "F5", |f| f.load()),
         ];
         let trash_space: &[(&str, &str, Act)] = &[
@@ -446,8 +446,12 @@ impl Fm {
     fn move_selection(&self, delta: i32) {
         let count = self.store.n_items() as i32;
         if count == 0 { return; }
-        let current = (0..count).find(|&i| self.sel.is_selected(i as u32)).unwrap_or(0);
-        let next = (current + delta).clamp(0, count - 1) as u32;
+        let selected = (0..count).find(|&i| self.sel.is_selected(i as u32));
+        let next = match selected {
+            Some(current) => (current + delta).clamp(0, count - 1),
+            None if delta >= 0 => 0,
+            None => count - 1,
+        } as u32;
         self.sel.unselect_all();
         self.sel.select_item(next, true);
         self.grid.grab_focus();
@@ -457,6 +461,25 @@ impl Fm {
         let mut parts = input.trim().splitn(2, char::is_whitespace);
         let cmd = parts.next().unwrap_or("").trim_start_matches(':');
         let arg = parts.next().unwrap_or("").trim();
+        if cmd.starts_with('/') {
+            let query = cmd.trim_start_matches('/').to_lowercase();
+            if query.is_empty() {
+                self.status.set_text("Usage: :/filename");
+                return;
+            }
+            let found = (0..self.store.n_items()).find(|&i| self.store.item(i)
+                .and_downcast::<glib::BoxedAnyObject>()
+                .is_some_and(|o| o.borrow::<Item>().name.to_lowercase().contains(&query)));
+            if let Some(i) = found {
+                self.sel.unselect_all();
+                self.sel.select_item(i, true);
+                self.grid.grab_focus();
+                self.status.set_text(&format!("Found: {query}"));
+            } else {
+                self.status.set_text(&format!("No match: {query}"));
+            }
+            return;
+        }
         match cmd {
             "back" => self.back(),
             "forward" => self.forward(),
@@ -502,8 +525,10 @@ impl Fm {
             ("Enter", "Open selected item"),
             ("Backspace", "Parent directory"),
             ("Ctrl+h / Ctrl+l", "Back / forward directory"),
+            ("Ctrl+Shift+h", "Toggle hidden files"),
             ("Mouse 8 / 9", "Back / forward directory"),
-            (":search NAME", "Find filename in current directory"),
+            (":/NAME", "Find filename in current directory"),
+            (":search NAME", "Alias for :/NAME"),
             (":back / :forward / :up", "Directory history / parent"),
             (":home / :refresh / :hidden", "Navigate / reload / toggle hidden"),
             (":mkdir / :rename / :trash", "File operations"),
@@ -1378,6 +1403,10 @@ fn build(app: &gtk::Application) {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         if ctrl {
             match key {
+                K::h if mods.contains(gdk::ModifierType::SHIFT_MASK) => {
+                    f.hidden.set_active(!f.hidden.is_active());
+                    return glib::Propagation::Stop;
+                }
                 K::h => { f.back(); return glib::Propagation::Stop; }
                 K::l => { f.forward(); return glib::Propagation::Stop; }
                 K::c => f.copy(false),
@@ -1404,7 +1433,7 @@ fn build(app: &gtk::Application) {
     win.add_controller(keys);
 
     // X11 side buttons: button 8 = back, button 9 = forward.
-    for (button, is_back) in [(gdk::BUTTON_X1, true), (gdk::BUTTON_X2, false)] {
+    for (button, is_back) in [(8, true), (9, false)] {
         let mouse = gtk::GestureClick::new();
         mouse.set_button(button);
         let f = fm.clone();
