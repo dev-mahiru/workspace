@@ -235,7 +235,7 @@ impl Fm {
             ("Open in terminal", "", |f| f.terminal()),
             ("", "", |_| {}),
             ("Restore", "", |f| f.restore()),
-            ("Delete permanently", "Shift+Del", |f| f.confirm_delete()),
+            ("Remove from Trash", "Shift+Del", |f| f.confirm_delete()),
             ("", "", |_| {}),
             ("Properties", "", |f| f.properties()),
         ];
