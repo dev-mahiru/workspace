@@ -1,0 +1,1000 @@
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, pango};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::UNIX_EPOCH;
+use std::{fs, io};
+
+// Flat dark surfaces, sharp corners.
+const CSS: &str = "
+* { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none;
+    background-color: transparent; color: #f2f0ea; }
+window { background-color: #131315; font-size: 10pt; }
+.rail { background-color: #1d1d20; padding: 6px 4px; }
+button { border: none; min-width: 32px; min-height: 32px; padding: 0; }
+button:hover { background-color: #2c2c30; }
+button.on *, button:checked * { color: #3584e4; }
+button, gridview > child { outline-style: none; }
+entry { background-color: #1d1d20; border: 1px solid transparent; min-height: 28px; margin: 6px 8px 2px; padding: 0 8px; }
+entry:focus-within { border-color: #3584e4; }
+gridview { padding: 4px; }
+gridview > child { padding: 0; }
+.cell { padding: 8px 4px; }
+popover > contents { background-color: #1d1d20; border: 1px solid #454548; padding: 3px; }
+popover button { min-height: 26px; padding: 0 10px; }
+popover separator { background-color: #454548; min-height: 1px; margin: 3px 0; }
+gridview > child:hover { background-color: #2c2c30; }
+gridview > child:selected label { color: #3584e4; }
+.file { color: #8e8e93; }
+.cap { font-size: 8pt; color: #8e8e93; }
+.rail button { padding: 4px 2px; }
+.rail separator { background-color: #454548; min-height: 1px; }
+.dim { color: #8e8e93; font-size: 9pt; }
+selection { background-color: #3584e4; }
+tooltip { background-color: #2c2c30; }
+scrollbar slider { background-color: #454548; }
+";
+
+struct Item {
+    name: String,
+    path: PathBuf,
+    dir: bool,
+    size: u64,
+    time: i64,
+}
+
+struct Fm {
+    win: gtk::ApplicationWindow,
+    store: gio::ListStore,
+    sel: gtk::MultiSelection,
+    path: gtk::Entry,
+    status: gtk::Label,
+    places: Vec<(PathBuf, gtk::Button)>,
+    usb: gtk::Box,
+    area: gtk::Box,
+    at: Cell<(i32, i32)>,
+    seen: RefCell<Vec<Drive>>,
+    hidden: gtk::ToggleButton,
+    dir: RefCell<PathBuf>,
+    history: RefCell<Vec<PathBuf>>,
+    clip: RefCell<(Vec<PathBuf>, bool)>, // files, is_cut
+    busy: Cell<bool>,
+}
+
+impl Fm {
+    fn load(&self) {
+        let dir = self.dir.borrow().clone();
+        self.path.set_text(&dir.to_string_lossy());
+        let (mut items, msg) = match fs::read_dir(&dir) {
+            Ok(entries) => {
+                let items: Vec<Item> = entries
+                    .flatten()
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        if name.starts_with('.') && !self.hidden.is_active() {
+                            return None;
+                        }
+                        let path = e.path();
+                        // Follow symlinks; fall back to the link itself if broken.
+                        let meta = fs::metadata(&path).or_else(|_| e.metadata()).ok()?;
+                        let time = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map_or(0, |d| d.as_secs() as i64);
+                        Some(Item { name, path, dir: meta.is_dir(), size: meta.len(), time })
+                    })
+                    .collect();
+                let msg = format!("{} items", items.len());
+                (items, msg)
+            }
+            Err(e) => (Vec::new(), e.to_string()),
+        };
+        items.sort_by_cached_key(|i| (!i.dir, i.name.to_lowercase()));
+        let objs: Vec<_> = items.into_iter().map(glib::BoxedAnyObject::new).collect();
+        self.store.splice(0, self.store.n_items(), &objs);
+        self.status.set_text(&msg);
+        self.mark();
+    }
+
+    /// Highlight the rail button for the current folder.
+    fn mark(&self) {
+        let dir = self.dir.borrow();
+        let set = |b: &gtk::Widget, on: bool| {
+            if on { b.add_css_class("on") } else { b.remove_css_class("on") }
+        };
+        for (p, b) in &self.places {
+            set(b.upcast_ref(), *p == *dir);
+        }
+        let mut child = self.usb.first_child();
+        for d in self.seen.borrow().iter() {
+            let Some(b) = child else { break };
+            set(&b, d.mount.as_ref() == Some(&*dir));
+            child = b.next_sibling();
+        }
+    }
+
+    fn refresh_drives(self: &Rc<Self>) {
+        let list = drives();
+        if *self.seen.borrow() == list {
+            return;
+        }
+        while let Some(c) = self.usb.first_child() {
+            self.usb.remove(&c);
+        }
+        for d in &list {
+            let tip = format!("{} ({})\nRight-click to eject", d.name, d.dev);
+            let b = rail_button("drive-removable-media-symbolic", &d.name, &tip);
+            let (fm, drive) = (self.clone(), d.clone());
+            b.connect_clicked(move |_| fm.open_drive(drive.clone()));
+            let right = gtk::GestureClick::new();
+            right.set_button(gdk::BUTTON_SECONDARY);
+            let (fm, drive) = (self.clone(), d.clone());
+            right.connect_pressed(move |_, _, _, _| fm.eject(drive.clone()));
+            b.add_controller(right);
+            self.usb.append(&b);
+        }
+        *self.seen.borrow_mut() = list;
+        self.mark();
+    }
+
+    fn open_drive(self: &Rc<Self>, d: Drive) {
+        if let Some(m) = d.mount {
+            return self.go(m);
+        }
+        self.status.set_text("Mounting…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let dev = d.dev.clone();
+            let result = gio::spawn_blocking(move || udisks("mount", &dev)).await;
+            fm.refresh_drives();
+            if let Ok(Err(e)) = result {
+                return fm.status.set_text(&e);
+            }
+            let mount = fm.seen.borrow().iter().find(|x| x.dev == d.dev).and_then(|x| x.mount.clone());
+            if let Some(m) = mount {
+                fm.go(m);
+            }
+        });
+    }
+
+    fn eject(self: &Rc<Self>, d: Drive) {
+        let Some(mount) = d.mount else { return };
+        if self.busy.get() {
+            return self.status.set_text("Paste still running");
+        }
+        if self.dir.borrow().starts_with(&mount) {
+            self.go(glib::home_dir());
+        }
+        self.status.set_text("Unmounting…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || udisks("unmount", &d.dev)).await;
+            fm.refresh_drives();
+            match result {
+                Ok(Ok(())) => fm.status.set_text("Unmounted, safe to remove"),
+                Ok(Err(e)) => fm.status.set_text(&e),
+                Err(_) => fm.status.set_text("Unmount failed"),
+            }
+        });
+    }
+
+    fn open(&self, path: PathBuf) {
+        if path.is_dir() {
+            return self.go(path);
+        }
+        let uri = gio::File::for_path(path).uri();
+        if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>) {
+            self.status.set_text(&e.to_string());
+        }
+    }
+
+    fn popup(&self, child: &impl IsA<gtk::Widget>) {
+        let pop = gtk::Popover::builder().has_arrow(false).halign(gtk::Align::Start).child(child).build();
+        let (x, y) = self.at.get();
+        pop.set_parent(&self.area);
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+        pop.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        pop.popup();
+    }
+
+    fn menu(self: &Rc<Self>, on_item: bool) {
+        type Act = fn(&Rc<Fm>);
+        let item: &[(&str, &str, Act)] = &[
+            ("Open", "Enter", |f| {
+                if let Some(p) = f.selected().into_iter().next() {
+                    f.open(p)
+                }
+            }),
+            ("Open with…", "", |f| f.open_with()),
+            ("Open in terminal", "", |f| f.terminal()),
+            ("", "", |_| {}),
+            ("Cut", "Ctrl+X", |f| f.copy(true)),
+            ("Copy", "Ctrl+C", |f| f.copy(false)),
+            ("Copy path", "", |f| f.copy_path()),
+            ("", "", |_| {}),
+            ("Rename", "F2", |f| f.rename()),
+            ("Move to Trash", "Del", |f| f.trash()),
+            ("Delete permanently", "Shift+Del", |f| f.confirm_delete()),
+            ("", "", |_| {}),
+            ("Properties", "", |f| f.properties()),
+        ];
+        let space: &[(&str, &str, Act)] = &[
+            ("New folder", "Ctrl+Shift+N", |f| f.mkdir()),
+            ("New file", "", |f| f.mkfile()),
+            ("Paste", "Ctrl+V", |f| f.paste()),
+            ("", "", |_| {}),
+            ("Open terminal here", "", |f| f.terminal()),
+            ("Select all", "Ctrl+A", |f| {
+                f.sel.select_all();
+            }),
+            ("Hidden files", "Ctrl+H", |f| f.hidden.set_active(!f.hidden.is_active())),
+            ("Refresh", "F5", |f| f.load()),
+        ];
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for &(label, hint, act) in if on_item { item } else { space } {
+            if label.is_empty() {
+                list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                continue;
+            }
+            let row = menu_row(label, hint);
+            let fm = self.clone();
+            row.connect_clicked(move |b| {
+                close(b);
+                act(&fm);
+            });
+            list.append(&row);
+        }
+        self.popup(&list);
+    }
+
+    fn open_with(self: &Rc<Self>) {
+        let Some(path) = self.selected().into_iter().next() else { return };
+        let file = gio::File::for_path(&path);
+        let flags = gio::FileQueryInfoFlags::NONE;
+        let info = file.query_info("standard::content-type", flags, gio::Cancellable::NONE);
+        let kind = info.ok().and_then(|i| i.content_type()).unwrap_or_default();
+        let mut apps = gio::AppInfo::all_for_type(&kind);
+        if apps.is_empty() {
+            apps = gio::AppInfo::all().into_iter().filter(|a| a.should_show()).collect();
+        }
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let command = gtk::Entry::builder().placeholder_text("command, e.g. mpv").build();
+        list.append(&command);
+        for app in apps {
+            let row = menu_row(&app.name(), "");
+            let (fm, file) = (self.clone(), file.clone());
+            row.connect_clicked(move |b| {
+                close(b);
+                if let Err(e) = app.launch(&[file.clone()], None::<&gio::AppLaunchContext>) {
+                    fm.status.set_text(&e.to_string());
+                }
+            });
+            list.append(&row);
+        }
+        let fm = self.clone();
+        command.connect_activate(move |e| {
+            let text = e.text();
+            let mut words = text.split_whitespace();
+            let Some(program) = words.next() else { return };
+            close(e);
+            if !run(Command::new(program).args(words).arg(&path)) {
+                fm.status.set_text("Command not found");
+            }
+        });
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .propagate_natural_height(true)
+            .max_content_height(300)
+            .min_content_width(240)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        self.popup(&scroll);
+    }
+
+    fn terminal(&self) {
+        let picked = self.selected().into_iter().next().filter(|p| p.is_dir());
+        let dir = picked.unwrap_or_else(|| self.dir.borrow().clone());
+        let env = std::env::var("TERMINAL").ok();
+        let mut names = env.iter().map(String::as_str).chain(["st", "alacritty", "kitty", "urxvt", "xterm"]);
+        if !names.any(|t| run(Command::new(t).current_dir(&dir))) {
+            self.status.set_text("No terminal found, set $TERMINAL");
+        }
+    }
+
+    fn mkfile(self: &Rc<Self>) {
+        let fm = self.clone();
+        prompt(&self.win, "New file", "", move |name| {
+            let target = fm.dir.borrow().join(name);
+            fm.done(fs::File::create_new(target).map(drop));
+        });
+    }
+
+    fn copy_path(&self) {
+        let paths: Vec<_> = self.selected().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        self.win.clipboard().set_text(&paths.join("\n"));
+    }
+
+    fn confirm_delete(self: &Rc<Self>) {
+        let files = self.selected();
+        if files.is_empty() {
+            return;
+        }
+        let question = format!("Permanently delete {} item(s)?", files.len());
+        let yes = menu_row("Delete", "");
+        let ask = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        ask.append(&gtk::Label::new(Some(&question)));
+        ask.append(&yes);
+        let fm = self.clone();
+        yes.connect_clicked(move |b| {
+            close(b);
+            fm.delete(files.clone());
+        });
+        self.popup(&ask);
+    }
+
+    fn delete(self: &Rc<Self>, files: Vec<PathBuf>) {
+        if self.busy.replace(true) {
+            return;
+        }
+        self.status.set_text("Deleting…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let job = move || {
+                files.iter().try_for_each(|p| -> io::Result<()> {
+                    if p.symlink_metadata()?.is_dir() {
+                        fs::remove_dir_all(p)
+                    } else {
+                        fs::remove_file(p)
+                    }
+                })
+            };
+            let result = gio::spawn_blocking(job).await;
+            fm.busy.set(false);
+            fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Delete failed"))));
+        });
+    }
+
+    fn properties(&self) {
+        use std::os::unix::fs::MetadataExt;
+        let Some(p) = self.selected().into_iter().next() else { return };
+        let Ok(m) = p.symlink_metadata() else { return };
+        let size = if m.is_dir() {
+            format!("{} items", fs::read_dir(&p).map_or(0, |d| d.count()))
+        } else {
+            human(m.len())
+        };
+        let mode = m.mode() & 0o7777;
+        let text = format!("{}\nSize: {size}\nModified: {}\nPermissions: {mode:o}", p.display(), date(m.mtime()));
+        let label = gtk::Label::builder()
+            .label(text)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .max_width_chars(40)
+            .build();
+        self.popup(&label);
+    }
+
+
+    fn go(&self, to: PathBuf) {
+        if !to.is_dir() {
+            return self.status.set_text("Not a directory");
+        }
+        let from = self.dir.replace(to);
+        self.history.borrow_mut().push(from);
+        self.load();
+    }
+
+    fn back(&self) {
+        let prev = self.history.borrow_mut().pop();
+        if let Some(p) = prev {
+            self.dir.replace(p);
+            self.load();
+        }
+    }
+
+    fn up(&self) {
+        let parent = self.dir.borrow().parent().map(Path::to_path_buf);
+        if let Some(p) = parent {
+            self.go(p);
+        }
+    }
+
+    fn selected(&self) -> Vec<PathBuf> {
+        (0..self.store.n_items())
+            .filter(|&i| self.sel.is_selected(i))
+            .filter_map(|i| self.store.item(i).and_downcast::<glib::BoxedAnyObject>())
+            .map(|o| {
+                let path = o.borrow::<Item>().path.clone();
+                path
+            })
+            .collect()
+    }
+
+    fn done(&self, result: io::Result<()>) {
+        self.load();
+        if let Err(e) = result {
+            self.status.set_text(&e.to_string());
+        }
+    }
+
+    fn mkdir(self: &Rc<Self>) {
+        let fm = self.clone();
+        prompt(&self.win, "New folder", "", move |name| {
+            let target = fm.dir.borrow().join(name);
+            fm.done(fs::create_dir(target));
+        });
+    }
+
+    fn rename(self: &Rc<Self>) {
+        let Some(old) = self.selected().into_iter().next() else { return };
+        let name = old.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let fm = self.clone();
+        prompt(&self.win, "Rename", &name, move |new| {
+            let to = old.with_file_name(new);
+            let result = if to == old {
+                Ok(())
+            } else if to.symlink_metadata().is_ok() {
+                Err(io::Error::other("Name already exists"))
+            } else {
+                fs::rename(&old, &to)
+            };
+            fm.done(result);
+        });
+    }
+
+    fn trash(&self) {
+        let mut result = Ok(());
+        for p in self.selected() {
+            if let Err(e) = gio::File::for_path(p).trash(gio::Cancellable::NONE) {
+                result = Err(io::Error::other(e.to_string()));
+            }
+        }
+        self.done(result);
+    }
+
+    fn copy(&self, cut: bool) {
+        let files = self.selected();
+        let verb = if cut { "cut" } else { "copied" };
+        self.status.set_text(&format!("{} {verb}", files.len()));
+        *self.clip.borrow_mut() = (files, cut);
+    }
+
+    fn paste(self: &Rc<Self>) {
+        if self.busy.replace(true) {
+            return;
+        }
+        let (files, cut) = self.clip.borrow().clone();
+        if cut {
+            self.clip.borrow_mut().0.clear();
+        }
+        let dir = self.dir.borrow().clone();
+        self.status.set_text("Working…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let job = move || files.iter().try_for_each(|f| transfer(f, &dir, cut));
+            let result = gio::spawn_blocking(job).await;
+            fm.busy.set(false);
+            fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Paste failed"))));
+        });
+    }
+}
+
+/// Copy or move `src` into `dir`. Never overwrites: clashes get " (n)".
+fn transfer(src: &Path, dir: &Path, cut: bool) -> io::Result<()> {
+    let name = src.file_name().ok_or_else(|| io::Error::other("Bad path"))?;
+    if cut && src.parent() == Some(dir) {
+        return Ok(());
+    }
+    if src.is_dir() && !src.is_symlink() && dir.canonicalize()?.starts_with(src.canonicalize()?) {
+        return Err(io::Error::other("Cannot paste a folder into itself"));
+    }
+    let mut dst = dir.join(name);
+    let mut n = 1;
+    while dst.symlink_metadata().is_ok() {
+        let p = Path::new(name);
+        let stem = p.file_stem().unwrap_or(name).to_string_lossy();
+        let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        dst = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    if cut {
+        match fs::rename(src, &dst) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() != Some(18) => return Err(e), // 18 = other filesystem
+            Err(_) => {}
+        }
+    }
+    copy_all(src, &dst)?;
+    if cut {
+        if src.symlink_metadata()?.is_dir() {
+            fs::remove_dir_all(src)?;
+        } else {
+            fs::remove_file(src)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_all(src: &Path, dst: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(src)?, dst)
+    } else if meta.is_dir() {
+        fs::create_dir(dst)?;
+        for e in fs::read_dir(src)? {
+            let e = e?;
+            copy_all(&e.path(), &dst.join(e.file_name()))?;
+        }
+        fs::set_permissions(dst, meta.permissions())
+    } else if meta.is_file() {
+        fs::copy(src, dst).map(drop)
+    } else {
+        Err(io::Error::other("Special file, not copied"))
+    }
+}
+
+fn human(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < 3 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    format!("{v:.1} {}", ["KiB", "MiB", "GiB", "TiB"][unit])
+}
+
+fn date(secs: i64) -> String {
+    glib::DateTime::from_unix_local(secs)
+        .and_then(|d| d.format("%Y-%m-%d %H:%M"))
+        .map_or(String::new(), Into::into)
+}
+
+/// Guess by name. One NUL byte, because empty data means "empty file" to GLib,
+/// which then wins over ambiguous extensions such as .png (also APNG).
+fn guess_type(name: &str) -> (glib::GString, bool) {
+    gio::content_type_guess(Some(name), &[0])
+}
+
+fn icon_for(item: &Item) -> gio::Icon {
+    if item.dir {
+        return gio::ThemedIcon::new("folder-symbolic").upcast();
+    }
+    let (kind, _) = guess_type(&item.name);
+    gio::content_type_get_symbolic_icon(&kind)
+}
+
+fn menu_row(label: &str, hint: &str) -> gtk::Button {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+    row.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build());
+    let key = gtk::Label::new(Some(hint));
+    key.add_css_class("dim");
+    row.append(&key);
+    gtk::Button::builder().child(&row).build()
+}
+
+fn close(w: &impl IsA<gtk::Widget>) {
+    if let Some(p) = w.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+        p.popdown();
+    }
+}
+
+/// Start a program and reap it when it exits.
+fn run(cmd: &mut Command) -> bool {
+    cmd.spawn().map(|mut child| std::thread::spawn(move || child.wait())).is_ok()
+}
+
+#[derive(Clone, PartialEq)]
+struct Drive {
+    dev: String,
+    name: String,
+    mount: Option<PathBuf>,
+}
+
+/// Hotplug filesystems (USB sticks, external disks), mounted or not.
+fn drives() -> Vec<Drive> {
+    let args = ["-Pno", "PATH,HOTPLUG,FSTYPE,MOUNTPOINT,LABEL"];
+    let Ok(out) = Command::new("lsblk").args(args).output() else { return Vec::new() };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let get = |key: &str| {
+                let rest = line.split_once(&format!("{key}=\""));
+                unescape(rest.and_then(|(_, r)| r.split_once('"')).map_or("", |(v, _)| v))
+            };
+            let (dev, fs_type, mount) = (get("PATH"), get("FSTYPE"), get("MOUNTPOINT"));
+            let system = mount == "/" || mount.starts_with("/boot");
+            if get("HOTPLUG") != "1" || system || ["", "swap", "crypto_LUKS"].contains(&fs_type.as_str()) {
+                return None;
+            }
+            let label = get("LABEL");
+            let name = if label.is_empty() { dev.trim_start_matches("/dev/").to_string() } else { label };
+            let mount = (!mount.is_empty()).then(|| PathBuf::from(mount));
+            Some(Drive { dev, name, mount })
+        })
+        .collect()
+}
+
+/// lsblk writes unsafe bytes as \xHH.
+fn unescape(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
+    while i < b.len() {
+        if b[i..].starts_with(b"\\x") {
+            if let Some(v) = s.get(i + 2..i + 4).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn udisks(action: &str, dev: &str) -> Result<(), String> {
+    let args = [action, "-b", dev, "--no-user-interaction"];
+    match Command::new("udisksctl").args(args).output() {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(_) => Err("udisksctl not found: install udisks2".into()),
+    }
+}
+
+fn rail_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
+    let cell = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    cell.append(&gtk::Image::from_icon_name(icon));
+    let label = gtk::Label::builder()
+        .label(caption)
+        .ellipsize(pango::EllipsizeMode::End)
+        .max_width_chars(6)
+        .build();
+    label.add_css_class("cap");
+    cell.append(&label);
+    gtk::Button::builder().child(&cell).tooltip_text(tip).focus_on_click(false).build()
+}
+
+thread_local!(static THUMBS: RefCell<HashMap<(PathBuf, i64), gdk::Texture>> = Default::default());
+
+/// Decode a small preview off the UI thread: pixels, width, height, stride, alpha.
+fn thumb(path: &Path) -> Option<(glib::Bytes, i32, i32, i32, bool)> {
+    let pix = gdk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 128, 128, true).ok()?;
+    let pix = pix.apply_embedded_orientation().unwrap_or(pix);
+    Some((pix.read_pixel_bytes(), pix.width(), pix.height(), pix.rowstride(), pix.has_alpha()))
+}
+
+/// Type icon, replaced by a preview for image files.
+fn show_icon(image: &gtk::Image, item: &Item, icon_size: i32, preview_size: i32) {
+    // Cells are recycled, so remember which file this image is for.
+    let tag = item.path.to_string_lossy().into_owned();
+    image.set_widget_name(&tag);
+    image.set_pixel_size(icon_size);
+    image.set_from_gicon(&icon_for(item));
+    let (kind, _) = guess_type(&item.name);
+    if item.dir || !kind.starts_with("image/") || !item.path.is_file() {
+        return;
+    }
+    let key = (item.path.clone(), item.time);
+    if let Some(t) = THUMBS.with(|c| c.borrow().get(&key).cloned()) {
+        image.set_pixel_size(preview_size);
+        return image.set_paintable(Some(&t));
+    }
+    let image = image.clone();
+    glib::spawn_future_local(async move {
+        let path = key.0.clone();
+        let Ok(Some((data, w, h, stride, alpha))) = gio::spawn_blocking(move || thumb(&path)).await else {
+            return;
+        };
+        let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
+        let texture: gdk::Texture = gdk::MemoryTexture::new(w, h, format, &data, stride as usize).upcast();
+        THUMBS.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.len() > 1500 {
+                cache.clear();
+            }
+            cache.insert(key, texture.clone());
+        });
+        if image.widget_name() == tag {
+            image.set_pixel_size(preview_size);
+            image.set_paintable(Some(&texture));
+        }
+    });
+}
+
+/// One grid cell: icon above a two-line name.
+fn grid_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, o| {
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        cell.set_size_request(88, -1);
+        cell.add_css_class("cell");
+        let image = gtk::Image::new();
+        image.set_size_request(-1, 48);
+        image.set_vexpand(true);
+        image.set_valign(gtk::Align::End);
+        let label = gtk::Label::builder()
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(2)
+            .ellipsize(pango::EllipsizeMode::End)
+            .justify(gtk::Justification::Center)
+            .max_width_chars(11)
+            .vexpand(true)
+            .valign(gtk::Align::Start)
+            .build();
+        cell.append(&image);
+        cell.append(&label);
+        o.downcast_ref::<gtk::ListItem>().unwrap().set_child(Some(&cell));
+    });
+    factory.connect_bind(|_, o| {
+        let li = o.downcast_ref::<gtk::ListItem>().unwrap();
+        let obj = li.item().and_downcast::<glib::BoxedAnyObject>().unwrap();
+        let item = obj.borrow::<Item>();
+        let cell = li.child().unwrap();
+        let image = cell.first_child().and_downcast::<gtk::Image>().unwrap();
+        show_icon(&image, &item, 40, 48);
+        if item.dir { image.remove_css_class("file") } else { image.add_css_class("file") }
+        cell.last_child().and_downcast::<gtk::Label>().unwrap().set_text(&item.name);
+        cell.set_tooltip_text(Some(&item.name));
+        cell.set_widget_name(&li.position().to_string());
+    });
+    factory
+}
+
+/// Small modal for entering a file name. Enter accepts, Escape cancels.
+fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl Fn(String) + 'static) {
+    let entry = gtk::Entry::builder()
+        .text(text)
+        .width_chars(34)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    let win = gtk::Window::builder()
+        .title(title)
+        .transient_for(parent)
+        .modal(true)
+        .resizable(false)
+        .child(&entry)
+        .build();
+    let w = win.clone();
+    entry.connect_activate(move |e| {
+        let t = e.text();
+        if !(t.is_empty() || t.contains('/') || t == "." || t == "..") {
+            done(t.to_string());
+            w.close();
+        }
+    });
+    let keys = gtk::EventControllerKey::new();
+    let w = win.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            w.close();
+        }
+        glib::Propagation::Proceed
+    });
+    win.add_controller(keys);
+    win.present();
+}
+
+fn build(app: &gtk::Application) {
+    let css = gtk::CssProvider::new();
+    css.load_from_data(CSS);
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().expect("no display"),
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+
+    let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let sel = gtk::MultiSelection::new(Some(store.clone()));
+    let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory()));
+    grid.set_max_columns(32);
+
+    let button = |icon: &str, tip: &str| {
+        let b = gtk::Button::from_icon_name(icon);
+        b.set_tooltip_text(Some(tip));
+        b.set_focus_on_click(false);
+        b
+    };
+
+    // Left rail
+    let rail = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    rail.add_css_class("rail");
+    use glib::{user_special_dir as xdg, UserDirectory as U};
+    let wanted = [
+        (Some(glib::home_dir()), "user-home-symbolic", "home"),
+        (Some(PathBuf::from("/")), "drive-harddisk-symbolic", "root"),
+        (xdg(U::Documents), "folder-documents-symbolic", "docs"),
+        (xdg(U::Downloads), "folder-download-symbolic", "down"),
+        (xdg(U::Pictures), "folder-pictures-symbolic", "pics"),
+        (xdg(U::Music), "folder-music-symbolic", "music"),
+        (xdg(U::Videos), "folder-videos-symbolic", "video"),
+    ];
+    let mut places = Vec::new();
+    for (p, icon, caption) in wanted {
+        let Some(p) = p else { continue };
+        let b = rail_button(icon, caption, &p.to_string_lossy());
+        rail.append(&b);
+        places.push((p, b));
+    }
+    let usb = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    rail.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    rail.append(&usb);
+    let new = button("folder-new-symbolic", "New folder (Ctrl+Shift+N)");
+    new.set_vexpand(true);
+    new.set_valign(gtk::Align::End);
+    let trash = button("user-trash-symbolic", "Move to Trash (Delete)");
+    let hidden = gtk::ToggleButton::builder()
+        .icon_name("view-reveal-symbolic")
+        .tooltip_text("Hidden files (Ctrl+H)")
+        .focus_on_click(false)
+        .build();
+    rail.append(&new);
+    rail.append(&trash);
+    rail.append(&hidden);
+
+    // Path bar and grid
+    let path = gtk::Entry::new();
+    path.set_hexpand(true);
+    let status = gtk::Label::builder()
+        .xalign(1.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .max_width_chars(24)
+        .build();
+    status.add_css_class("dim");
+    let path_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    path_row.append(&path);
+    path_row.append(&status);
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&grid)
+        .hexpand(true)
+        .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+    let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    main.append(&path_row);
+    let area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    area.append(&scroll);
+    main.append(&area);
+
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&rail);
+    body.append(&main);
+    // No titlebar widget: the window manager (dwm) decorates the window.
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("sqfm")
+        .default_width(820)
+        .default_height(500)
+        .child(&body)
+        .build();
+
+    let fm = Rc::new(Fm {
+        win: win.clone(),
+        store,
+        sel,
+        path,
+        status,
+        places,
+        usb,
+        area: area.clone(),
+        at: Cell::default(),
+        seen: RefCell::default(),
+        hidden,
+        dir: RefCell::new(glib::home_dir()),
+        history: RefCell::default(),
+        clip: RefCell::default(),
+        busy: Cell::new(false),
+    });
+
+    // Signals
+    for (p, b) in &fm.places {
+        let (f, p) = (fm.clone(), p.clone());
+        b.connect_clicked(move |_| f.go(p.clone()));
+    }
+    let f = fm.clone();
+    new.connect_clicked(move |_| f.mkdir());
+    let f = fm.clone();
+    trash.connect_clicked(move |_| f.trash());
+    let f = fm.clone();
+    fm.hidden.connect_toggled(move |_| f.load());
+    let (f, g) = (fm.clone(), grid.clone());
+    fm.path.connect_activate(move |e| {
+        f.go(e.text().as_str().into());
+        g.grab_focus();
+    });
+
+    let f = fm.clone();
+    grid.connect_activate(move |_, pos| {
+        let Some(o) = f.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+        let path = o.borrow::<Item>().path.clone();
+        f.open(path);
+    });
+
+    // Right click: select what is under the pointer, then show the menu.
+    let right = gtk::GestureClick::new();
+    right.set_button(gdk::BUTTON_SECONDARY);
+    right.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = fm.clone();
+    right.connect_pressed(move |g, _, x, y| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        let mut widget = f.area.pick(x, y, gtk::PickFlags::DEFAULT);
+        let mut hit = None;
+        while let Some(w) = widget {
+            if w.has_css_class("cell") {
+                hit = w.widget_name().parse::<u32>().ok();
+                break;
+            }
+            widget = w.parent();
+        }
+        match hit {
+            Some(i) if !f.sel.is_selected(i) => {
+                f.sel.select_item(i, true);
+            }
+            Some(_) => {}
+            None => {
+                f.sel.unselect_all();
+            }
+        }
+        f.at.set((x as i32, y as i32));
+        f.menu(hit.is_some());
+    });
+    area.add_controller(right);
+
+    let keys = gtk::EventControllerKey::new();
+    let f = fm.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        use gdk::Key as K;
+        // Leave typing in the path bar alone.
+        if gtk::prelude::GtkWindowExt::focus(&f.win).is_some_and(|w| w.is::<gtk::Text>()) {
+            return glib::Propagation::Proceed;
+        }
+        if mods.contains(gdk::ModifierType::ALT_MASK) {
+            if key == K::Left {
+                f.back();
+                return glib::Propagation::Stop;
+            }
+            return glib::Propagation::Proceed;
+        }
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        match (ctrl, key) {
+            (true, K::c) => f.copy(false),
+            (true, K::x) => f.copy(true),
+            (true, K::v) => f.paste(),
+            (true, K::h) => f.hidden.set_active(!f.hidden.is_active()),
+            (true, K::l) => {
+                f.path.grab_focus();
+            }
+            (true, K::N) => f.mkdir(),
+            (false, K::F2) => f.rename(),
+            (false, K::F5) => f.load(),
+            (false, K::Delete) if mods.contains(gdk::ModifierType::SHIFT_MASK) => f.confirm_delete(),
+            (false, K::Delete) => f.trash(),
+            (false, K::BackSpace) => f.up(),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    win.add_controller(keys);
+
+    fm.load();
+    fm.refresh_drives();
+    let f = fm.clone();
+    glib::timeout_add_seconds_local(2, move || {
+        f.refresh_drives();
+        glib::ControlFlow::Continue
+    });
+    win.present();
+    grid.grab_focus();
