@@ -2003,6 +2003,9 @@ fn build(app: &gtk::Application) {
     // Details and Action Center share the same bottom row, side by side.
     let bottom_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     bottom_row.set_hexpand(true);
+    // Match the sidebar's zero bottom padding: remove horizontal inset for this bottom section.
+    bottom_row.set_margin_start(-8);
+    bottom_row.set_margin_end(-8);
     bottom_row.append(&details_column);
     let bottom_divider = gtk::Separator::new(gtk::Orientation::Vertical);
     bottom_divider.add_css_class("sidebar-bottom-separator");
