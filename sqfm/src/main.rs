@@ -41,9 +41,11 @@ entry:focus-within { border-color: #7899c8; }
     min-height: 32px; padding: 0 8px; }
 .command-input:focus-within { border-color: #ffffff; }
 .command-prefix { color: #f4f4f6; font-family: monospace; font-size: 9pt; padding-right: 1px; }
-.command-input entry { background-color: transparent; border: none; min-height: 30px;
+.command-input entry { background-color: transparent; border: none;
+    outline-style: none; outline-width: 0; box-shadow: none; min-height: 30px;
     margin: 0; padding: 0 2px; }
-.command-input entry:focus-within { background-color: transparent; border: none; }
+.command-input entry:focus-within { background-color: transparent; border: none;
+    outline-style: none; outline-width: 0; box-shadow: none; }
 
 .command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 0;
     transition: background-color 70ms linear; }
