@@ -236,11 +236,12 @@ impl Fm {
             ("", "", |_| {}),
             ("Restore", "", |f| f.restore()),
             ("Remove from Trash", "Shift+Del", |f| f.confirm_delete()),
+            ("Empty Trash", "", |f| f.confirm_empty_trash()),
             ("", "", |_| {}),
             ("Properties", "", |f| f.properties()),
         ];
         let item = if self.is_trash_dir() { trash_item } else { normal_item };
-        let space: &[(&str, &str, Act)] = &[
+        let normal_space: &[(&str, &str, Act)] = &[
             ("New folder", "Ctrl+Shift+N", |f| f.mkdir()),
             ("New file", "", |f| f.mkfile()),
             ("Paste", "Ctrl+V", |f| f.paste()),
@@ -252,6 +253,11 @@ impl Fm {
             ("Hidden files", "Ctrl+H", |f| f.hidden.set_active(!f.hidden.is_active())),
             ("Refresh", "F5", |f| f.load()),
         ];
+        let trash_space: &[(&str, &str, Act)] = &[
+            ("Empty Trash", "", |f| f.confirm_empty_trash()),
+            ("Refresh", "F5", |f| f.load()),
+        ];
+        let space = if self.is_trash_dir() { trash_space } else { normal_space };
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         for &(label, hint, act) in if on_item { item } else { space } {
             if label.is_empty() {
@@ -490,6 +496,57 @@ impl Fm {
             }).await;
             fm.busy.set(false);
             fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Restore failed"))));
+        });
+    }
+
+    fn confirm_empty_trash(self: &Rc<Self>) {
+        let ask = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        ask.append(&gtk::Label::new(Some(
+            "Permanently delete every item in Trash? This cannot be undone."
+        )));
+        let yes = menu_row("Empty Trash", "");
+        ask.append(&yes);
+        let fm = self.clone();
+        yes.connect_clicked(move |b| {
+            close(b);
+            fm.empty_trash();
+        });
+        self.popup(&ask);
+    }
+
+    fn empty_trash(self: &Rc<Self>) {
+        if self.busy.replace(true) {
+            return self.status.set_text("Another file operation is running");
+        }
+        self.status.set_text("Emptying Trash…");
+        let fm = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(|| -> io::Result<usize> {
+                let trash = gio::File::for_uri("trash:///");
+                let entries = trash.enumerate_children(
+                    "standard::name",
+                    gio::FileQueryInfoFlags::NONE,
+                    gio::Cancellable::NONE,
+                ).map_err(|e| io::Error::other(e.to_string()))?;
+                let mut removed = 0;
+                while let Some(info) = entries.next_file(gio::Cancellable::NONE)
+                    .map_err(|e| io::Error::other(e.to_string()))?
+                {
+                    delete_gio_tree(&entries.child(&info))
+                        .map_err(|e| io::Error::other(e.to_string()))?;
+                    removed += 1;
+                }
+                Ok(removed)
+            }).await;
+            fm.busy.set(false);
+            match result {
+                Ok(Ok(count)) => {
+                    if fm.is_trash_dir() { fm.load(); }
+                    fm.status.set_text(&format!("Trash emptied: {count} item(s) removed"));
+                }
+                Ok(Err(e)) => fm.status.set_text(&format!("Empty Trash failed: {e}")),
+                Err(_) => fm.status.set_text("Empty Trash task failed"),
+            }
         });
     }
 
