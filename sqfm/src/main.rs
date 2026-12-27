@@ -526,7 +526,7 @@ impl Fm {
         });
     }
 
-    fn open(&self, path: PathBuf) {
+    fn open(self: &Rc<Self>, path: PathBuf) {
         if path.is_dir() {
             return self.go(path);
         }
@@ -1181,7 +1181,7 @@ impl Fm {
         });
     }
 
-    fn open_trash(&self) {
+    fn open_trash(self: &Rc<Self>) {
         let dir = trash_files_dir();
         if let Err(e) = fs::create_dir_all(&dir) {
             return self.status.set_text(&format!("Cannot open Trash: {e}"));
@@ -1244,7 +1244,7 @@ impl Fm {
         });
     }
 
-    fn trash(&self) {
+    fn trash(self: &Rc<Self>) {
         let mut result = Ok(());
         for p in self.selected() {
             if let Err(e) = gio::File::for_path(p).trash(gio::Cancellable::NONE) {
