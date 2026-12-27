@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 // Flat dark surfaces, sharp corners.
@@ -450,6 +450,14 @@ impl Fm {
         });
     }
 
+    fn open_trash(&self) {
+        let dir = trash_files_dir();
+        if let Err(e) = fs::create_dir_all(&dir) {
+            return self.status.set_text(&format!("Cannot open Trash: {e}"));
+        }
+        self.go(dir);
+    }
+
     fn trash(&self) {
         let mut result = Ok(());
         for p in self.selected() {
@@ -485,6 +493,86 @@ impl Fm {
             fm.done(result.unwrap_or_else(|_| Err(io::Error::other("Paste failed"))));
         });
     }
+}
+
+const TRASH_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
+
+fn trash_files_dir() -> PathBuf {
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| glib::home_dir().join(".local/share"));
+    data_home.join("Trash/files")
+}
+
+/// Delete a file or directory tree through GIO, including items on other volumes.
+fn delete_gio_tree(file: &gio::File) -> Result<(), glib::Error> {
+    let info = file.query_info(
+        "standard::type",
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        gio::Cancellable::NONE,
+    )?;
+    if info.file_type() == gio::FileType::Directory {
+        let children = file.enumerate_children(
+            "standard::name,standard::type",
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            gio::Cancellable::NONE,
+        )?;
+        while let Some(child) = children.next_file(gio::Cancellable::NONE)? {
+            delete_gio_tree(&children.child(&child))?;
+        }
+    }
+    file.delete(gio::Cancellable::NONE)
+}
+
+/// Permanently remove entries whose GIO deletion date is at least seven days old.
+fn purge_expired_trash() -> io::Result<usize> {
+    let trash = gio::File::for_uri("trash:///");
+    let entries = trash
+        .enumerate_children(
+            "standard::name,trash::deletion-date",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let cutoff = now.saturating_sub(TRASH_RETENTION_SECS);
+    let mut removed = 0;
+
+    while let Some(info) = entries
+        .next_file(gio::Cancellable::NONE)
+        .map_err(|e| io::Error::other(e.to_string()))?
+    {
+        if info.deletion_date().is_some_and(|date| date.to_unix() <= cutoff) {
+            delete_gio_tree(&entries.child(&info))
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn cleanup_trash(fm: &Rc<Fm>) {
+    let fm = fm.clone();
+    glib::spawn_future_local(async move {
+        match gio::spawn_blocking(purge_expired_trash).await {
+            Ok(Ok(count)) if count > 0 => {
+                if *fm.dir.borrow() == trash_files_dir() {
+                    fm.load();
+                }
+                fm.status.set_text(&format!(
+                    "Removed {count} expired item(s) from Trash"
+                ));
+            }
+            Ok(Err(e)) => fm.status.set_text(&format!("Trash cleanup failed: {e}")),
+            Err(_) => fm.status.set_text("Trash cleanup task failed"),
+            _ => {}
+        }
+    });
 }
 
 /// Copy or move `src` into `dir`. Never overwrites: clashes get " (n)".
@@ -835,7 +923,7 @@ fn build(app: &gtk::Application) {
     let new = button("folder-new-symbolic", "New folder (Ctrl+Shift+N)");
     new.set_vexpand(true);
     new.set_valign(gtk::Align::End);
-    let trash = button("user-trash-symbolic", "Move to Trash (Delete)");
+    let trash = button("user-trash-symbolic", "Open Trash (auto-delete after 7 days)");
     let hidden = gtk::ToggleButton::builder()
         .icon_name("view-reveal-symbolic")
         .tooltip_text("Hidden files (Ctrl+H)")
@@ -907,7 +995,7 @@ fn build(app: &gtk::Application) {
     let f = fm.clone();
     new.connect_clicked(move |_| f.mkdir());
     let f = fm.clone();
-    trash.connect_clicked(move |_| f.trash());
+    trash.connect_clicked(move |_| f.open_trash());
     let f = fm.clone();
     fm.hidden.connect_toggled(move |_| f.load());
     let (f, g) = (fm.clone(), grid.clone());
@@ -991,6 +1079,12 @@ fn build(app: &gtk::Application) {
 
     fm.load();
     fm.refresh_drives();
+    cleanup_trash(&fm);
+    let cleanup = fm.clone();
+    glib::timeout_add_seconds_local(3600, move || {
+        cleanup_trash(&cleanup);
+        glib::ControlFlow::Continue
+    });
     let f = fm.clone();
     glib::timeout_add_seconds_local(2, move || {
         f.refresh_drives();
