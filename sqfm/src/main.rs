@@ -518,8 +518,86 @@ impl Fm {
         }
     }
 
+    fn command_prompt(self: &Rc<Self>) {
+        let win = gtk::Window::builder()
+            .title("Command")
+            .transient_for(&self.win)
+            .modal(true)
+            .resizable(false)
+            .default_width(460)
+            .build();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        content.set_margin_start(14);
+        content.set_margin_end(14);
+
+        let heading = gtk::Label::new(Some("COMMAND"));
+        heading.set_xalign(0.0);
+        heading.add_css_class("dim");
+        content.append(&heading);
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let prefix = gtk::Label::new(Some(":"));
+        prefix.add_css_class("key-hint");
+        let entry = gtk::Entry::builder()
+            .hexpand(true)
+            .placeholder_text(" /filename, back, mkdir, keymap …")
+            .build();
+        row.append(&prefix);
+        row.append(&entry);
+        content.append(&row);
+        win.set_child(Some(&content));
+
+        let fm = self.clone();
+        let w = win.clone();
+        entry.connect_activate(move |e| {
+            let value = e.text().to_string();
+            w.close();
+            if !value.trim().is_empty() {
+                fm.command(&format!(":{value}"));
+            }
+            fm.grid.grab_focus();
+        });
+
+        let keys = gtk::EventControllerKey::new();
+        let w = win.clone();
+        let grid = self.grid.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                w.close();
+                grid.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        entry.add_controller(keys);
+
+        win.present();
+        entry.grab_focus();
+    }
+
     fn show_keymap(self: &Rc<Self>) {
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let win = gtk::Window::builder()
+            .title("SQFM keybindings")
+            .transient_for(&self.win)
+            .modal(true)
+            .resizable(false)
+            .default_width(500)
+            .build();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_margin_top(14);
+        content.set_margin_bottom(12);
+        content.set_margin_start(16);
+        content.set_margin_end(16);
+
+        let heading = gtk::Label::new(Some("KEYBINDINGS"));
+        heading.set_xalign(0.0);
+        heading.add_css_class("dim");
+        content.append(&heading);
+
         for (key, desc) in [
             ("j / k", "Select next / previous item"),
             ("Enter", "Open selected item"),
@@ -534,16 +612,35 @@ impl Fm {
             (":mkdir / :rename / :trash", "File operations"),
             (":restore / :empty-trash", "Trash operations"),
             (":keymap", "Show this keymap"),
-            ("Esc", "Leave command input"),
+            ("Esc", "Close command/keymap popup"),
         ] {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
-            let k = gtk::Label::builder().label(key).width_chars(22).xalign(0.0).build();
+            let k = gtk::Label::builder().label(key).width_chars(24).xalign(0.0).build();
             k.add_css_class("dim");
             row.append(&k);
             row.append(&gtk::Label::builder().label(desc).xalign(0.0).build());
-            list.append(&row);
+            content.append(&row);
         }
-        self.popup(&list);
+
+        let footer = gtk::Label::new(Some("Press Esc to close"));
+        footer.set_halign(gtk::Align::End);
+        footer.add_css_class("dim");
+        content.append(&footer);
+        win.set_child(Some(&content));
+
+        let keys = gtk::EventControllerKey::new();
+        let w = win.clone();
+        let grid = self.grid.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                w.close();
+                grid.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        win.add_controller(keys);
+        win.present();
     }
 
     fn up(&self) {
@@ -1272,8 +1369,10 @@ fn build(app: &gtk::Application) {
     rail.append(&hidden);
 
     // Path bar and grid
-    let path = gtk::Entry::new();
-    path.set_hexpand(true);
+    let path = gtk::Entry::builder()
+        .placeholder_text("Path")
+        .hexpand(true)
+        .build();
     let status = gtk::Label::builder()
         .xalign(1.0)
         .ellipsize(pango::EllipsizeMode::End)
@@ -1340,8 +1439,7 @@ fn build(app: &gtk::Application) {
     fm.hidden.connect_toggled(move |_| f.load());
     let (f, g) = (fm.clone(), grid.clone());
     fm.path.connect_activate(move |e| {
-        let value = e.text().to_string();
-        if value.starts_with(':') { f.command(&value); } else { f.go(value.into()); }
+        f.go(e.text().as_str().into());
         g.grab_focus();
     });
     let path_keys = gtk::EventControllerKey::new();
@@ -1418,7 +1516,7 @@ fn build(app: &gtk::Application) {
             return glib::Propagation::Stop;
         }
         match key {
-            K::colon => { f.path.set_text(":"); f.path.grab_focus(); f.path.set_position(-1); }
+            K::colon => f.command_prompt(),
             K::j => f.move_selection(1),
             K::k => f.move_selection(-1),
             K::F2 => f.rename(),
