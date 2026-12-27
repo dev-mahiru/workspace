@@ -40,7 +40,7 @@ gridview > child { padding: 0; }
 gridview > child:hover { background-color: #202025; }
 gridview > child:selected { background-color: #24242a; }
 gridview > child:selected label { color: #f4f4f6; }
-.cell { padding: 6px 4px; }
+.cell { padding: 6px; }
 popovers { background-color: #1c1c20; }
 popover > contents { background-color: #1c1c20; border: 1px solid #232329; padding: 3px; }
 popover button { min-height: 28px; padding: 0 10px; }
@@ -1422,7 +1422,7 @@ fn grid_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, o| {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        cell.set_size_request(144, -1);
+        cell.set_size_request(120, -1);
         cell.add_css_class("cell");
         let image = gtk::Image::new();
         image.set_size_request(-1, 96);
@@ -1544,8 +1544,9 @@ fn build(app: &gtk::Application) {
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let sel = gtk::MultiSelection::new(Some(store.clone()));
     let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory()));
-    grid.set_max_columns(3);
-    grid.set_min_columns(2);
+    // Let GTK calculate the column count from the available window width.
+    grid.set_min_columns(1);
+    grid.set_max_columns(u32::MAX);
 
     let button = |icon: &str, tip: &str| {
         let b = gtk::Button::from_icon_name(icon);
