@@ -85,7 +85,7 @@ paned > separator:hover { background-color: #53535e; }
 .file-area.drop-active { border: 0.5px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 0.5px solid #232329; padding: 5px 10px; }
 .sidebar { background-color: #1c1c20; border-left: 0.5px solid #232329;
-    min-width: 190px; padding: 8px; }
+    min-width: 190px; padding: 8px 8px 0; }
 .sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
 .section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
@@ -1967,6 +1967,7 @@ fn build(app: &gtk::Application) {
 
     let details_column = gtk::Box::new(gtk::Orientation::Vertical, 2);
     details_column.set_hexpand(true);
+    details_column.set_valign(gtk::Align::End);
     let details_title = gtk::Label::new(Some("DETAILS"));
     details_title.set_xalign(0.0);
     details_title.add_css_class("sidebar-bottom-title");
