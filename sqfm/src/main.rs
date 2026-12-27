@@ -91,12 +91,12 @@ paned > separator:hover { background-color: #53535e; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
 .place-button.on { background-color: #24242a; }
 .place-button.on label, .place-button.on image { color: #3584e4; }
-.detail-panel { background-color: #1c1c20; border: 0.5px solid #232329; padding: 5px; }
+.detail-panel { background-color: #1c1c20; border: 1px solid #232329; padding: 8px; }
 .sidebar-bottom-title { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 4px 2px; }
 .sidebar-bottom-separator { background-color: #232329; min-width: 0.5px; }
 .detail-title { color: #f4f4f6; font-weight: 600; }
 .detail-meta { color: #8e8e99; font-size: 8pt; }
-.detail-preview-image { background-color: #131315; border: 0.5px solid #232329; }
+.detail-preview-image { background-color: #131315; border: 1px solid #232329; }
 .detail-preview-image.detail-folder-icon { background-color: transparent; border: none; }
 .menu-row { border: none; min-height: 30px; padding: 0 8px; }
 .menu-row:hover { background-color: #202025; }
@@ -332,8 +332,8 @@ impl Fm {
             self.preview_icon.set_widget_name(&path.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
             if is_image {
-                self.preview_icon.set_pixel_size(56);
-                self.preview_icon.set_size_request(56, 56);
+                self.preview_icon.set_pixel_size(96);
+                self.preview_icon.set_size_request(96, 96);
                 let key = (path.clone(), modified);
                 if let Some(texture) = THUMBS.with(|cache| cache.borrow().get(&key).cloned()) {
                     self.preview_icon.set_paintable(Some(&texture));
@@ -367,8 +367,8 @@ impl Fm {
                     });
                 }
             } else {
-                self.preview_icon.set_pixel_size(if dir { 56 } else { 48 });
-                self.preview_icon.set_size_request(56, 56);
+                self.preview_icon.set_pixel_size(if dir { 76 } else { 64 });
+                self.preview_icon.set_size_request(76, 76);
             }
         } else {
             let dir = self.dir.borrow().clone();
@@ -379,8 +379,8 @@ impl Fm {
             self.preview_icon.add_css_class("detail-folder-icon");
             self.preview_icon.set_widget_name(&dir.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
-            self.preview_icon.set_pixel_size(56);
-            self.preview_icon.set_size_request(56, 56);
+            self.preview_icon.set_pixel_size(76);
+            self.preview_icon.set_size_request(76, 76);
             self.preview_title.set_text(&name);
             self.preview_meta.set_text(&format!(
                 "Current folder\nItems: {}\n{}",
@@ -1932,8 +1932,8 @@ fn build(app: &gtk::Application) {
     sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     let preview_icon = gtk::Image::new();
-    preview_icon.set_pixel_size(56);
-    preview_icon.set_size_request(56, 56);
+    preview_icon.set_pixel_size(96);
+    preview_icon.set_size_request(96, 96);
     preview_icon.set_valign(gtk::Align::Center);
     preview_icon.set_halign(gtk::Align::Center);
     preview_icon.add_css_class("detail-preview-image");
@@ -1948,29 +1948,28 @@ fn build(app: &gtk::Application) {
         .xalign(0.0)
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
-        .max_width_chars(14)
+        .max_width_chars(16)
         .build();
     preview_meta.add_css_class("detail-meta");
 
-    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 5);
     preview_text.set_hexpand(true);
+    preview_text.set_size_request(84, -1);
     preview_text.append(&preview_title);
     preview_text.append(&preview_meta);
-    let preview_column = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    preview_column.set_hexpand(true);
-    preview_column.append(&preview_icon);
-    preview_column.append(&preview_text);
-
+    let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    preview_row.append(&preview_text);
+    preview_row.append(&preview_icon);
     let detail_panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
     detail_panel.add_css_class("detail-panel");
-    detail_panel.append(&preview_column);
+    detail_panel.append(&preview_row);
 
     let details_column = gtk::Box::new(gtk::Orientation::Vertical, 2);
     details_column.set_hexpand(true);
     details_column.set_valign(gtk::Align::End);
     let details_title = gtk::Label::new(Some("DETAILS"));
     details_title.set_xalign(0.0);
-    details_title.add_css_class("sidebar-bottom-title");
+    details_title.add_css_class("section-label");
     details_column.append(&details_title);
     details_column.append(&detail_panel);
 
