@@ -20,6 +20,8 @@ button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
 entry { background-color: #1d1d20; border: 1px solid transparent; min-height: 28px; margin: 6px 8px 2px; padding: 0 8px; }
 entry:focus-within { border-color: #3584e4; }
+.rename-frame { border: 1px solid #454548; padding: 4px; }
+.rename-frame > label { color: #f2f0ea; padding: 0 4px; }
 gridview { padding: 4px; }
 gridview > child { padding: 0; }
 .cell { padding: 8px 4px; }
@@ -1028,13 +1030,37 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
         .margin_start(8)
         .margin_end(8)
         .build();
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    content.append(&entry);
+
     let win = gtk::Window::builder()
         .title(title)
         .transient_for(parent)
         .modal(true)
         .resizable(false)
-        .child(&entry)
         .build();
+
+    if title == "Rename" {
+        // GtkFrame's label widget interrupts the top border and centers the title.
+        let heading = gtk::Label::new(Some(" rename "));
+        heading.set_halign(gtk::Align::Center);
+        let frame = gtk::Frame::new(None);
+        frame.set_label_widget(Some(&heading));
+        frame.set_label_align(0.5);
+        frame.add_css_class("rename-frame");
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let hint = gtk::Label::new(Some("esc to close"));
+        hint.add_css_class("dim");
+        footer.append(&hint);
+        footer.set_halign(gtk::Align::End);
+        content.append(&footer);
+        frame.set_child(Some(&content));
+        win.set_child(Some(&frame));
+    } else {
+        win.set_child(Some(&content));
+    }
+
     let w = win.clone();
     entry.connect_activate(move |e| {
         let t = e.text();
@@ -1053,6 +1079,8 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
     });
     win.add_controller(keys);
     win.present();
+    entry.grab_focus();
+    entry.set_position(-1);
 }
 
 fn build(app: &gtk::Application) {
