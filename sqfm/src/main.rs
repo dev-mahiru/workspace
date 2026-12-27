@@ -10,20 +10,20 @@ use std::{fs, io};
 
 // Dark graphite surfaces with a compact Places sidebar.
 const CSS: &str = "
-* { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none;
+* { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none; transition: none;
     background-color: transparent; color: #f4f4f6;
     font-family: \"Figtree\", \"Inter\", \"Noto Sans\", sans-serif;
     font-size: 9pt; }
 window { background-color: #131315; }
 .rail { background-color: #1c1c20; padding: 5px 4px; }
 button { border: none; min-width: 30px; min-height: 30px; padding: 0;
-    transition: background-color 80ms linear, color 80ms linear; }
+    transition: none; }
 button:hover { background-color: #202025; }
 button.on *, button:checked * { color: #3584e4; }
 button, gridview > child { outline-style: none; }
 entry { background-color: #101014; border: 0.5px solid #303039; min-height: 28px;
     margin: 5px 6px 3px; padding: 0 8px; caret-color: #a9caff;
-    transition: background-color 90ms linear, border-color 90ms linear; }
+    transition: none; }
 entry:focus-within { border-color: #7899c8; }
 .address-entry { background-color: #09090d; border: 0.5px solid #383843;
     min-height: 30px; margin: 2px 3px; padding: 0 10px; caret-color: #b7d4ff; }
@@ -48,7 +48,7 @@ entry:focus-within { border-color: #7899c8; }
     outline-style: none; outline-width: 0; box-shadow: none; }
 
 .command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 0;
-    transition: background-color 70ms linear; }
+    transition: none; }
 .command-suggestion:hover { background-color: #303039; }
 .command-suggestion match { color: #78aef5; font-weight: 700; }
 .command-suggestion-active { background-color: #303039; }
@@ -75,19 +75,20 @@ scrollbar slider { background-color: #2b2b33; }
 .main-area { background-color: #131315; }
 .header { background-color: #1c1c20; border-bottom: 0.5px solid #232329; padding: 5px 8px; }
 .toolbar-button { border: none; min-width: 30px; min-height: 30px; padding: 0;
-    transition: background-color 80ms linear; }
+    transition: none; }
 .place-button, .menu-row, gridview > child {
-    transition: background-color 80ms linear;
+    transition: none;
 }
 paned > separator { background-color: #131315; min-width: 5px; }
 paned > separator:hover { background-color: #53535e; }
-.file-area { border: 0.5px solid transparent; transition: border-color 90ms linear; }
+.file-area { border: 0.5px solid transparent; transition: none; }
 .file-area.drop-active { border: 0.5px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 0.5px solid #232329; padding: 5px 10px; }
 .sidebar { background-color: #1c1c20; border-left: 0.5px solid #232329;
     min-width: 190px; padding: 8px 8px 0; }
 .sidebar-title { color: #f4f4f6; font-size: 10pt; font-weight: 600; padding: 2px 8px 8px; }
 .section-label { color: #8e8e99; font-size: 8pt; font-weight: 600; padding: 8px 8px 4px; }
+.favorites-separator { background-color: #383840; min-height: 1px; margin: 4px 0; }
 .place-button { border: none; min-width: 30px; min-height: 30px; padding: 0 8px; }
 .place-button.on { background-color: #24242a; }
 .place-button.on label, .place-button.on image { color: #3584e4; }
@@ -134,7 +135,10 @@ struct Fm {
     grid: gtk::GridView,
     path_label: gtk::Label,
     status: gtk::Label,
-    places: Vec<(PathBuf, gtk::Button)>,
+    places: RefCell<Vec<(PathBuf, gtk::Button)>>,
+    favorites_box: gtk::Box,
+    favorites: RefCell<Vec<PathBuf>>,
+    load_generation: Cell<u64>,
     usb: gtk::Box,
     area: gtk::Box,
     preview_icon: gtk::Image,
@@ -225,40 +229,95 @@ impl Fm {
         });
     }
 
-    fn load(&self) {
+    fn load(self: &Rc<Self>) {
         let dir = self.dir.borrow().clone();
+        let show_hidden = self.hidden.is_active();
+        let ticket = self.load_generation.get().wrapping_add(1);
+        self.load_generation.set(ticket);
         self.path_label.set_text(&dir.to_string_lossy());
-        let (mut items, msg) = match fs::read_dir(&dir) {
-            Ok(entries) => {
-                let items: Vec<Item> = entries
-                    .flatten()
-                    .filter_map(|e| {
-                        let name = e.file_name().to_string_lossy().into_owned();
-                        if name.starts_with('.') && !self.hidden.is_active() {
-                            return None;
-                        }
-                        let path = e.path();
-                        // Follow symlinks; fall back to the link itself if broken.
-                        let meta = fs::metadata(&path).or_else(|_| e.metadata()).ok()?;
-                        let time = meta
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                            .map_or(0, |d| d.as_secs() as i64);
-                        Some(Item { name, path, dir: meta.is_dir(), size: meta.len(), time })
-                    })
-                    .collect();
-                let msg = format!("{} items", items.len());
-                (items, msg)
+        self.status.set_text("Loading…");
+
+        // Directory enumeration, metadata queries and sorting stay off the GTK thread.
+        // A generation ticket prevents an older slow load replacing a newer directory.
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                let entries = match fs::read_dir(&dir) {
+                    Ok(entries) => entries,
+                    Err(error) => return (Vec::new(), error.to_string()),
+                };
+                let mut items = Vec::new();
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !show_hidden && name.starts_with('.') {
+                        continue;
+                    }
+                    let path = entry.path();
+                    // One metadata query in the normal case; retain broken symlinks too.
+                    let Ok(meta) = entry.metadata().or_else(|_| fs::symlink_metadata(&path)) else {
+                        continue;
+                    };
+                    let time = meta.modified().ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs() as i64);
+                    items.push(Item { name, path, dir: meta.is_dir(), size: meta.len(), time });
+                }
+                items.sort_by_cached_key(|item| (!item.dir, item.name.to_lowercase()));
+                let message = format!("{} items", items.len());
+                (items, message)
+            }).await;
+
+            let Some(fm) = weak.upgrade() else { return };
+            if fm.load_generation.get() != ticket {
+                return;
             }
-            Err(e) => (Vec::new(), e.to_string()),
-        };
-        items.sort_by_cached_key(|i| (!i.dir, i.name.to_lowercase()));
-        let objs: Vec<_> = items.into_iter().map(glib::BoxedAnyObject::new).collect();
-        self.store.splice(0, self.store.n_items(), &objs);
-        self.status.set_text(&msg);
-        self.mark();
-        self.update_preview();
+            let (items, message) = result.unwrap_or_else(|error| {
+                (Vec::new(), format!("Directory load failed: {error}"))
+            });
+            let objects: Vec<_> = items.into_iter().map(glib::BoxedAnyObject::new).collect();
+            fm.sel.unselect_all();
+            fm.store.splice(0, fm.store.n_items(), &objects);
+            fm.status.set_text(&message);
+            fm.mark();
+            fm.update_preview();
+        });
+    }
+
+    fn add_favorite(self: &Rc<Self>) {
+        let target = self.selected().into_iter().next()
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(|| self.dir.borrow().clone());
+        if self.add_favorite_path(target, true) {
+            self.status.set_text("Added to Favorites");
+        } else {
+            self.status.set_text("Already in Favorites or unavailable");
+        }
+    }
+
+    fn add_favorite_path(self: &Rc<Self>, path: PathBuf, persist: bool) -> bool {
+        if !path.is_dir() || self.places.borrow().iter().any(|(saved, _)| saved == &path) {
+            return false;
+        }
+        let caption = path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| path.display().to_string());
+        let button = sidebar_button("folder-symbolic", &caption, &path.to_string_lossy());
+        let weak = Rc::downgrade(self);
+        let destination = path.clone();
+        button.connect_clicked(move |_| {
+            if let Some(fm) = weak.upgrade() {
+                fm.go(destination.clone());
+            }
+        });
+        self.favorites_box.append(&button);
+        self.places.borrow_mut().push((path.clone(), button));
+        let mut favorites = self.favorites.borrow_mut();
+        favorites.push(path);
+        if persist {
+            save_favorites(&favorites);
+        }
+        true
     }
 
     /// Highlight the rail button for the current folder.
@@ -267,7 +326,7 @@ impl Fm {
         let set = |b: &gtk::Widget, on: bool| {
             if on { b.add_css_class("on") } else { b.remove_css_class("on") }
         };
-        for (p, b) in &self.places {
+        for (p, b) in self.places.borrow().iter() {
             set(b.upcast_ref(), *p == *dir);
         }
         let mut child = self.usb.first_child();
@@ -292,7 +351,8 @@ impl Fm {
                 .map_or(0, |d| d.as_secs() as i64);
             let item = Item { name: name.clone(), path: path.clone(), dir, size, time: modified };
             let (content_type, _) = guess_type(&name);
-            let is_image = !dir && content_type.starts_with("image/") && path.is_file();
+            let is_image = !dir && content_type.starts_with("image/")
+                && meta.as_ref().is_some_and(|m| m.is_file());
             let kind = if dir {
                 "Folder".to_string()
             } else {
@@ -300,8 +360,7 @@ impl Fm {
             };
             let detail = if dir {
                 format!(
-                    "Items: {}\nModified: {}",
-                    fs::read_dir(&path).map_or(0, |d| d.count()),
+                    "Items: …\nModified: {}",
                     date(modified)
                 )
             } else if is_image {
@@ -325,6 +384,18 @@ impl Fm {
             self.preview_title.set_text(&name);
             self.preview_meta.set_text(&detail);
             if dir {
+                let count_path = path.clone();
+                let image = self.preview_icon.clone();
+                let metadata = self.preview_meta.clone();
+                let tag = path.to_string_lossy().into_owned();
+                glib::spawn_future_local(async move {
+                    let count = gio::spawn_blocking(move || {
+                        fs::read_dir(count_path).map_or(0, |entries| entries.count())
+                    }).await.unwrap_or(0);
+                    if image.widget_name() == tag {
+                        metadata.set_text(&format!("Items: {count}\nModified: {}", date(modified)));
+                    }
+                });
                 self.preview_icon.add_css_class("detail-folder-icon");
             } else {
                 self.preview_icon.remove_css_class("detail-folder-icon");
@@ -677,7 +748,7 @@ impl Fm {
     }
 
 
-    fn go(&self, to: PathBuf) {
+    fn go(self: &Rc<Self>, to: PathBuf) {
         if !to.is_dir() { return self.status.set_text("Not a directory"); }
         let from = self.dir.replace(to);
         self.history.borrow_mut().push(from);
@@ -686,7 +757,7 @@ impl Fm {
         self.grid.grab_focus();
     }
 
-    fn back(&self) {
+    fn back(self: &Rc<Self>) {
         let Some(prev) = self.history.borrow_mut().pop() else { return };
         let current = self.dir.replace(prev);
         self.forward.borrow_mut().push(current);
@@ -694,7 +765,7 @@ impl Fm {
         self.grid.grab_focus();
     }
 
-    fn forward(&self) {
+    fn forward(self: &Rc<Self>) {
         let Some(next) = self.forward.borrow_mut().pop() else { return };
         let current = self.dir.replace(next);
         self.history.borrow_mut().push(current);
@@ -833,7 +904,6 @@ impl Fm {
         prefix.add_css_class("command-prefix");
         let entry = gtk::Entry::builder()
             .hexpand(true)
-            .placeholder_text("/filename, /path, back, mkdir, keymap …")
             .build();
         row.append(&prefix);
         row.append(&entry);
@@ -1061,7 +1131,7 @@ impl Fm {
         win.present();
     }
 
-    fn up(&self) {
+    fn up(self: &Rc<Self>) {
         let parent = self.dir.borrow().parent().map(Path::to_path_buf);
         if let Some(p) = parent {
             self.go(p);
@@ -1079,7 +1149,7 @@ impl Fm {
             .collect()
     }
 
-    fn done(&self, result: io::Result<()>) {
+    fn done(self: &Rc<Self>, result: io::Result<()>) {
         self.load();
         if let Err(e) = result {
             self.status.set_text(&e.to_string());
@@ -1587,6 +1657,28 @@ fn udisks(action: &str, dev: &str) -> Result<(), String> {
     }
 }
 
+fn favorites_file() -> PathBuf {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| glib::home_dir().join(".config"));
+    config.join("sqfm").join("favorites")
+}
+
+fn read_favorites() -> Vec<PathBuf> {
+    fs::read_to_string(favorites_file())
+        .map(|content| content.lines().map(PathBuf::from).filter(|path| path.is_dir()).collect())
+        .unwrap_or_default()
+}
+
+fn save_favorites(paths: &[PathBuf]) {
+    let file = favorites_file();
+    if let Some(parent) = file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let content = paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join("\n");
+    let _ = fs::write(file, content);
+}
+
 fn sidebar_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.set_valign(gtk::Align::Center);
@@ -1801,8 +1893,8 @@ fn build(app: &gtk::Application) {
     let initial_font_size = 9;
     css.load_from_data(&css_for_font_size(initial_font_size));
     if let Some(settings) = gtk::Settings::default() {
-        settings.set_property("gtk-cursor-blink", true);
-        settings.set_property("gtk-cursor-blink-time", 820i32);
+        settings.set_property("gtk-enable-animations", false);
+        settings.set_property("gtk-cursor-blink", false);
         settings.set_property("gtk-cursor-aspect-ratio", 0.08f64);
     }
     gtk::style_context_add_provider_for_display(
@@ -1829,6 +1921,7 @@ fn build(app: &gtk::Application) {
     };
     let new = button("folder-new-symbolic", "New folder (Ctrl+Shift+N)");
     let trash_action = button("user-trash-symbolic", "Open Trash");
+    let favorite_action = button("starred-symbolic", "Add selected folder to Favorites");
     let hidden = gtk::ToggleButton::builder()
         .icon_name("view-reveal-symbolic")
         .tooltip_text("Hidden files (Ctrl+Shift+H)")
@@ -1898,7 +1991,6 @@ fn build(app: &gtk::Application) {
     let _ = fs::create_dir_all(&trash_dir);
     let wanted = [
         (Some(glib::home_dir()), "user-home-symbolic", "Home"),
-        (xdg(U::Desktop), "user-desktop-symbolic", "Desktop"),
         (xdg(U::Documents), "folder-documents-symbolic", "Documents"),
         (xdg(U::Downloads), "folder-download-symbolic", "Downloads"),
         (xdg(U::Music), "folder-music-symbolic", "Music"),
@@ -1908,15 +2000,19 @@ fn build(app: &gtk::Application) {
         (Some(PathBuf::from("/")), "drive-harddisk-symbolic", "Computer"),
     ];
 
+    let favorites_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    sidebar.append(&favorites_box);
     let mut places = Vec::new();
     for (p, icon, caption) in wanted {
         let Some(p) = p else { continue };
         let b = sidebar_button(icon, caption, &p.to_string_lossy());
-        sidebar.append(&b);
+        favorites_box.append(&b);
         places.push((p, b));
     }
 
-    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let favorites_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+    favorites_separator.add_css_class("favorites-separator");
+    sidebar.append(&favorites_separator);
     let devices_title = gtk::Label::new(Some("DEVICES"));
     devices_title.set_xalign(0.0);
     devices_title.add_css_class("section-label");
@@ -1981,7 +2077,7 @@ fn build(app: &gtk::Application) {
     let action_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     action_spacer.set_vexpand(true);
     action_group.append(&action_spacer);
-    for action in [&new, &trash_action] {
+    for action in [&new, &trash_action, &favorite_action] {
         action.set_hexpand(false);
         action.set_halign(gtk::Align::Start);
         action.set_size_request(34, 34);
@@ -2011,10 +2107,10 @@ fn build(app: &gtk::Application) {
     bottom_row.append(&actions_column);
     sidebar.append(&bottom_row);
 
-    // The file grid and Places panel share a resizable divider and an animated reveal.
+    // Keep sidebar visibility changes immediate; no reveal animation.
     let sidebar_revealer = gtk::Revealer::new();
-    sidebar_revealer.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
-    sidebar_revealer.set_transition_duration(120);
+    sidebar_revealer.set_transition_type(gtk::RevealerTransitionType::None);
+    sidebar_revealer.set_transition_duration(0);
     sidebar_revealer.set_reveal_child(true);
     sidebar_revealer.set_child(Some(&sidebar));
     sidebar_revealer.set_hexpand(false);
@@ -2070,7 +2166,10 @@ fn build(app: &gtk::Application) {
         grid: grid.clone(),
         path_label,
         status,
-        places,
+        places: RefCell::new(places),
+        favorites_box: favorites_box.clone(),
+        favorites: RefCell::new(Vec::new()),
+        load_generation: Cell::new(0),
         usb,
         area: area.clone(),
         preview_icon,
@@ -2087,7 +2186,7 @@ fn build(app: &gtk::Application) {
     });
 
     // Place and sidebar action handlers.
-    for (p, b) in &fm.places {
+    for (p, b) in fm.places.borrow().iter() {
         let (f, p) = (fm.clone(), p.clone());
         b.connect_clicked(move |_| {
             if p == trash_files_dir() {
@@ -2097,10 +2196,15 @@ fn build(app: &gtk::Application) {
             }
         });
     }
+    for path in read_favorites() {
+        fm.add_favorite_path(path, false);
+    }
     let f = fm.clone();
     new.connect_clicked(move |_| f.mkdir());
     let f = fm.clone();
     trash_action.connect_clicked(move |_| f.open_trash());
+    let f = fm.clone();
+    favorite_action.connect_clicked(move |_| f.add_favorite());
     let f = fm.clone();
     fm.hidden.connect_toggled(move |_| f.load());
 
