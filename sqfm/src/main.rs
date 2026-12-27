@@ -79,8 +79,6 @@ scrollbar slider { background-color: #2b2b33; }
 .place-button, .menu-row, gridview > child {
     transition: none;
 }
-paned > separator { background-color: #131315; min-width: 5px; }
-paned > separator:hover { background-color: #53535e; }
 .file-area { border: 0.5px solid transparent; transition: none; }
 .file-area.drop-active { border: 0.5px dashed #7899c8; }
 .statusbar { background-color: #1c1c20; border-top: 0.5px solid #232329; padding: 5px 10px; }
@@ -126,9 +124,7 @@ struct Fm {
     win: gtk::ApplicationWindow,
     css: gtk::CssProvider,
     font_size: Cell<i32>,
-    paned: gtk::Paned,
-    sidebar_revealer: gtk::Revealer,
-    sidebar_width: Rc<Cell<i32>>,
+    sidebar: gtk::Box,
     leader_pending: Cell<bool>,
     store: gio::ListStore,
     sel: gtk::MultiSelection,
@@ -166,27 +162,9 @@ impl Fm {
     }
 
     fn toggle_sidebar(&self) {
-        let showing = self.sidebar_revealer.reveals_child();
-        if showing {
-            let available = self.paned.width();
-            let width = available - self.paned.position();
-            if width >= 180 {
-                self.sidebar_width.set(width);
-            }
-            self.sidebar_revealer.set_reveal_child(false);
-            self.status.set_text("Sidebar hidden");
-        } else {
-            self.sidebar_revealer.set_reveal_child(true);
-            self.status.set_text("Sidebar shown");
-            let paned = self.paned.clone();
-            let sidebar_width = self.sidebar_width.clone();
-            glib::timeout_add_local_once(Duration::from_millis(140), move || {
-                let available = paned.width();
-                if available > sidebar_width.get() + 320 {
-                    paned.set_position(available - sidebar_width.get());
-                }
-            });
-        }
+        let showing = self.sidebar.is_visible();
+        self.sidebar.set_visible(!showing);
+        self.status.set_text(if showing { "Sidebar hidden" } else { "Sidebar shown" });
     }
 
     fn drop_destination(&self, x: f64, y: f64) -> PathBuf {
@@ -2253,50 +2231,24 @@ fn build(app: &gtk::Application) {
     actions_column.set_margin_end(-8);
     sidebar.append(&actions_column);
 
-    // Keep sidebar visibility changes immediate; no reveal animation.
-    let sidebar_revealer = gtk::Revealer::new();
-    sidebar_revealer.set_transition_type(gtk::RevealerTransitionType::None);
-    sidebar_revealer.set_transition_duration(0);
-    sidebar_revealer.set_reveal_child(true);
-    sidebar_revealer.set_child(Some(&sidebar));
-    sidebar_revealer.set_hexpand(false);
+    // Fixed-width sidebar in a normal box: no divider/resize handle.
+    // Hiding it removes its allocation so the file area immediately expands.
+    sidebar.set_size_request(236, -1);
+    sidebar.set_hexpand(false);
+    sidebar.set_vexpand(true);
 
-    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
-    paned.set_wide_handle(true);
-    paned.set_resize_start_child(true);
-    paned.set_resize_end_child(false);
-    paned.set_shrink_start_child(false);
-    paned.set_shrink_end_child(true);
-    paned.set_start_child(Some(&main));
-    paned.set_end_child(Some(&sidebar_revealer));
-    // Set the initial divider relative to the allocated width, not an absolute
-    // x-coordinate. This keeps the sidebar at 236px on wider displays too.
-    paned.set_position(-1);
-    let sidebar_width = Rc::new(Cell::new(236));
-    let initial_sidebar_width = sidebar_width.clone();
-    paned.connect_map(move |p| {
-        let width = p.width();
-        if width > initial_sidebar_width.get() + 320 {
-            p.set_position(width - initial_sidebar_width.get());
-        }
-    });
-    let saved_sidebar_width = sidebar_width.clone();
-    let revealer_for_position = sidebar_revealer.clone();
-    paned.connect_position_notify(move |p| {
-        if revealer_for_position.reveals_child() && p.width() > 0 {
-            let width = p.width() - p.position();
-            if width >= 180 {
-                saved_sidebar_width.set(width);
-            }
-        }
-    });
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+    root.append(&main);
+    root.append(&sidebar);
 
     let win = gtk::ApplicationWindow::builder()
         .application(app)
         .title("SQFM")
         .default_width(880)
         .default_height(540)
-        .child(&paned)
+        .child(&root)
         .build();
 
     let initial_favorite_paths: Vec<PathBuf> = places.iter()
@@ -2307,9 +2259,7 @@ fn build(app: &gtk::Application) {
         win: win.clone(),
         css: css.clone(),
         font_size: Cell::new(initial_font_size),
-        paned: paned.clone(),
-        sidebar_revealer: sidebar_revealer.clone(),
-        sidebar_width,
+        sidebar: sidebar.clone(),
         leader_pending: Cell::new(false),
         store,
         sel,
