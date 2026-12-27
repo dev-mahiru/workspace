@@ -69,6 +69,7 @@ scrollbar slider { background-color: #2b2b33; }
 .detail-panel { background-color: #1c1c20; border: 1px solid #232329; padding: 8px; }
 .detail-title { color: #f4f4f6; font-weight: 600; }
 .detail-meta { color: #8e8e99; font-size: 8pt; }
+.detail-preview-image { background-color: #131315; border: 1px solid #232329; }
 .menu-row { border: none; min-height: 30px; padding: 0 8px; }
 .menu-row:hover { background-color: #202025; }
 button:focus, .menu-row:focus {
@@ -175,32 +176,96 @@ impl Fm {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs() as i64);
             let item = Item { name: name.clone(), path: path.clone(), dir, size, time: modified };
-            self.preview_icon.set_from_gicon(&icon_for(&item));
-            self.preview_icon.set_pixel_size(56);
-            self.preview_title.set_text(&name);
-
+            let (content_type, _) = guess_type(&name);
+            let is_image = !dir && content_type.starts_with("image/") && path.is_file();
             let kind = if dir {
                 "Folder".to_string()
             } else {
-                let (content_type, _) = guess_type(&name);
                 gio::content_type_get_description(&content_type).to_string()
             };
             let detail = if dir {
-                format!("{kind} · {} items\nModified {}", fs::read_dir(&path).map_or(0, |d| d.count()), date(modified))
+                format!(
+                    "Items: {}\nModified: {}",
+                    fs::read_dir(&path).map_or(0, |d| d.count()),
+                    date(modified)
+                )
+            } else if is_image {
+                let format = path.extension()
+                    .map(|e| e.to_string_lossy().to_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Unknown".to_string());
+                format!(
+                    "Format: {format}\nType: {kind}\nSize: {}\nModified: {}",
+                    human(size),
+                    date(modified)
+                )
             } else {
-                format!("{kind}\n{}\nModified {}", human(size), date(modified))
+                format!(
+                    "Type: {kind}\nSize: {}\nModified: {}",
+                    human(size),
+                    date(modified)
+                )
             };
+
+            self.preview_title.set_text(&name);
             self.preview_meta.set_text(&detail);
+            self.preview_icon.set_widget_name(&path.to_string_lossy());
+            self.preview_icon.set_from_gicon(&icon_for(&item));
+            if is_image {
+                self.preview_icon.set_pixel_size(104);
+                self.preview_icon.set_size_request(104, 104);
+                let key = (path.clone(), modified);
+                if let Some(texture) = THUMBS.with(|cache| cache.borrow().get(&key).cloned()) {
+                    self.preview_icon.set_paintable(Some(&texture));
+                } else {
+                    let image = self.preview_icon.clone();
+                    let tag = path.to_string_lossy().into_owned();
+                    glib::spawn_future_local(async move {
+                        let source = key.0.clone();
+                        let Ok(Some((data, w, h, stride, alpha))) =
+                            gio::spawn_blocking(move || thumb(&source)).await
+                        else {
+                            return;
+                        };
+                        let format = if alpha {
+                            gdk::MemoryFormat::R8g8b8a8
+                        } else {
+                            gdk::MemoryFormat::R8g8b8
+                        };
+                        let texture: gdk::Texture =
+                            gdk::MemoryTexture::new(w, h, format, &data, stride as usize).upcast();
+                        THUMBS.with(|cache| {
+                            let mut cache = cache.borrow_mut();
+                            if cache.len() > 1500 {
+                                cache.clear();
+                            }
+                            cache.insert(key, texture.clone());
+                        });
+                        if image.widget_name() == tag {
+                            image.set_paintable(Some(&texture));
+                        }
+                    });
+                }
+            } else {
+                self.preview_icon.set_pixel_size(if dir { 76 } else { 64 });
+                self.preview_icon.set_size_request(76, 76);
+            }
         } else {
             let dir = self.dir.borrow().clone();
             let name = dir.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "Computer".to_string());
             let item = Item { name: name.clone(), path: dir.clone(), dir: true, size: 0, time: 0 };
+            self.preview_icon.set_widget_name(&dir.to_string_lossy());
             self.preview_icon.set_from_gicon(&icon_for(&item));
-            self.preview_icon.set_pixel_size(56);
+            self.preview_icon.set_pixel_size(76);
+            self.preview_icon.set_size_request(76, 76);
             self.preview_title.set_text(&name);
-            self.preview_meta.set_text(&format!("Current folder\n{} items\n{}", self.store.n_items(), dir.display()));
+            self.preview_meta.set_text(&format!(
+                "Current folder\nItems: {}\n{}",
+                self.store.n_items(),
+                dir.display()
+            ));
         }
     }
 
@@ -1677,28 +1742,34 @@ fn build(app: &gtk::Application) {
     sidebar.append(&details_title);
 
     let preview_icon = gtk::Image::new();
-    preview_icon.set_pixel_size(56);
+    preview_icon.set_pixel_size(104);
+    preview_icon.set_size_request(104, 104);
+    preview_icon.set_valign(gtk::Align::Center);
+    preview_icon.set_halign(gtk::Align::Center);
+    preview_icon.add_css_class("detail-preview-image");
+
     let preview_title = gtk::Label::builder()
         .xalign(0.0)
         .ellipsize(pango::EllipsizeMode::End)
-        .max_width_chars(18)
+        .max_width_chars(14)
         .build();
     preview_title.add_css_class("detail-title");
     let preview_meta = gtk::Label::builder()
         .xalign(0.0)
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
-        .max_width_chars(24)
+        .max_width_chars(16)
         .build();
     preview_meta.add_css_class("detail-meta");
 
-    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 5);
     preview_text.set_hexpand(true);
+    preview_text.set_size_request(94, -1);
     preview_text.append(&preview_title);
     preview_text.append(&preview_meta);
-    let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    preview_row.append(&preview_icon);
+    let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     preview_row.append(&preview_text);
+    preview_row.append(&preview_icon);
     let detail_panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
     detail_panel.add_css_class("detail-panel");
     detail_panel.append(&preview_row);
