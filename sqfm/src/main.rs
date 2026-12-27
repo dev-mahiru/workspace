@@ -1,59 +1,122 @@
-use gtk::prelude::*;
-use gtk::{gdk, gio, glib, pango};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::process::Command;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{fs, io};
-
-// Flat dark surfaces, sharp corners.
-const CSS: &str = "
-* { border-radius: 0; box-shadow: none; text-shadow: none; background-image: none;
-    background-color: transparent; color: #f4f4f6;
-    font-family: \"Figtree\", \"Inter\", \"Noto Sans\", sans-serif;
-    font-size: 9pt; }
-window { background-color: #131315; }
-.rail { background-color: #1c1c20; padding: 5px 4px; }
-button { border: none; min-width: 30px; min-height: 30px; padding: 0; }
-button:hover { background-color: #202025; }
-button.on *, button:checked * { color: #3584e4; }
+// Dark graphite surfaces with a compact Places sidebar.
+const CSS: &str = r#"
+* {
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+    background-image: none;
+    background-color: transparent;
+    color: #e8eaf0;
+    font-family: "Figtree", "Inter", "Noto Sans", sans-serif;
+    font-size: 9pt;
+}
+window { background-color: #111318; }
+.main-area { background-color: #111318; }
+.header {
+    background-color: #15181e;
+    border-bottom: 1px solid #292e38;
+    padding: 9px 12px;
+}
+.toolbar-button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 7px;
+}
+button:hover { background-color: #252a33; }
+button:active { background-color: #303744; }
+button.on *, button:checked * { color: #a9ceff; }
 button, gridview > child { outline-style: none; }
-entry { background-color: #1c1c20; border: 1px solid transparent; min-height: 28px; margin: 5px 6px 3px; padding: 0 8px; }
-entry:focus-within { border-color: #6e8eb8; }
-.rename-frame { background-color: #1c1c20; border: 1px solid #232329; padding: 4px; }
-.rename-frame > label { color: #f4f4f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
-.rename-entry { background-color: #131315; border: 1px solid #232329; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
-.rename-entry:focus-within { border-color: #6e8eb8; }
-.key-hint { background-color: #131315; border: 1px solid #232329; border-radius: 4px;
-    color: #f4f4f6; font-family: monospace; font-size: 8pt; font-weight: 500;
-    line-height: 1; padding: 2px 6px; }
-.hint-text { color: #8e8e99; font-size: 8pt; }
-.command-suggestions { background-color: #24242a; border: 1px solid #3a3a44; padding: 3px; }
+entry {
+    background-color: #1c2028;
+    border: 1px solid #2b303a;
+    border-radius: 7px;
+    min-height: 31px;
+    margin: 0 4px;
+    padding: 0 10px;
+}
+entry:focus-within { border-color: #658fc3; }
+.statusbar {
+    background-color: #14171d;
+    border-top: 1px solid #292e38;
+    padding: 5px 12px;
+}
+.sidebar {
+    background-color: #191d24;
+    border-left: 1px solid #2b3039;
+    min-width: 232px;
+    padding: 13px 11px 10px;
+}
+.sidebar-title {
+    color: #f0f2f6;
+    font-size: 11pt;
+    font-weight: 700;
+    padding: 2px 8px 8px;
+}
+.section-label {
+    color: #858e9c;
+    font-size: 7.5pt;
+    font-weight: 700;
+    padding: 8px 8px 4px;
+}
+.place-button {
+    border: none;
+    border-radius: 7px;
+    min-height: 34px;
+    padding: 0 8px;
+    margin: 1px 0;
+}
+.place-button:hover { background-color: #252b35; }
+.place-button.on { background-color: #293443; }
+.place-button.on label { color: #c3dcff; font-weight: 600; }
+.place-button image { min-width: 20px; min-height: 20px; }
+.sidebar-separator { background-color: #2b3039; min-height: 1px; margin: 8px 2px; }
+.detail-panel {
+    background-color: #20252e;
+    border: 1px solid #2c333e;
+    border-radius: 9px;
+    padding: 10px;
+}
+.detail-title { color: #e9edf4; font-weight: 650; }
+.detail-meta { color: #929baa; font-size: 8pt; }
+gridview { padding: 8px; }
+gridview > child { padding: 0; border-radius: 9px; }
+gridview > child:hover { background-color: #1c222b; }
+gridview > child:selected { background-color: #263244; }
+gridview > child:selected label { color: #f3f6fb; }
+.cell { padding: 10px 8px; border-radius: 8px; }
+.cell label { color: #cbd1db; }
+.rename-frame { background-color: #191d24; border: 1px solid #2b3039; padding: 4px; }
+.rename-frame > label { color: #f0f2f6; font-size: 9pt; font-weight: 600; padding: 0 5px; }
+.rename-entry { background-color: #111318; border: 1px solid #2b3039; min-height: 28px; margin: 6px 6px 4px; padding: 4px 10px; }
+.rename-entry:focus-within { border-color: #658fc3; }
+.key-hint {
+    background-color: #111318;
+    border: 1px solid #2b3039;
+    border-radius: 4px;
+    color: #e8eaf0;
+    font-family: monospace;
+    font-size: 8pt;
+    font-weight: 500;
+    line-height: 1;
+    padding: 2px 6px;
+}
+.hint-text { color: #929baa; font-size: 8pt; }
+.command-suggestions { background-color: #20252e; border: 1px solid #394352; padding: 3px; }
 .command-suggestion { min-height: 23px; padding: 0 7px; border-radius: 3px; }
-.command-suggestion:hover { background-color: #303039; }
-.command-suggestion match { color: #78aef5; font-weight: 700; }
-.command-suggestion-active { background-color: #303039; }
-gridview { padding: 4px; }
-gridview > child { padding: 0; }
-gridview > child:hover { background-color: #202025; }
-gridview > child:selected { background-color: #24242a; }
-gridview > child:selected label { color: #f4f4f6; }
-.cell { padding: 6px 4px; }
-popovers { background-color: #1c1c20; }
-popover > contents { background-color: #1c1c20; border: 1px solid #232329; padding: 3px; }
+.command-suggestion:hover { background-color: #303a49; }
+.command-suggestion match { color: #8dbbfa; font-weight: 700; }
+.command-suggestion-active { background-color: #303a49; }
+popovers { background-color: #20252e; }
+popover > contents { background-color: #20252e; border: 1px solid #303744; padding: 3px; }
 popover button { min-height: 28px; padding: 0 10px; }
-popover separator { background-color: #232329; min-height: 1px; margin: 3px 0; }
-.file { color: #8e8e99; }
-.cap { font-size: 8pt; color: #8e8e99; }
-.rail button { padding: 4px 2px; }
-.rail separator { background-color: #232329; min-height: 1px; }
-.dim { color: #8e8e99; font-size: 8pt; }
-selection { background-color: #3584e4; }
-tooltip { background-color: #24242a; border: 1px solid #232329; }
-scrollbar slider { background-color: #2b2b33; }
-";
+popover separator { background-color: #303744; min-height: 1px; margin: 3px 0; }
+.file { color: #a8b2c1; }
+.cap, .dim { font-size: 8pt; color: #929baa; }
+selection { background-color: #477db8; }
+tooltip { background-color: #252b35; border: 1px solid #394352; }
+scrollbar slider { background-color: #394352; }
+"#;
 
 struct Item {
     name: String,
@@ -73,6 +136,9 @@ struct Fm {
     places: Vec<(PathBuf, gtk::Button)>,
     usb: gtk::Box,
     area: gtk::Box,
+    preview_icon: gtk::Image,
+    preview_title: gtk::Label,
+    preview_meta: gtk::Label,
     at: Cell<(i32, i32)>,
     seen: RefCell<Vec<Drive>>,
     hidden: gtk::ToggleButton,
@@ -117,6 +183,7 @@ impl Fm {
         self.store.splice(0, self.store.n_items(), &objs);
         self.status.set_text(&msg);
         self.mark();
+        self.update_preview();
     }
 
     /// Highlight the rail button for the current folder.
@@ -136,6 +203,48 @@ impl Fm {
         }
     }
 
+    fn update_preview(&self) {
+        if let Some(path) = self.selected().into_iter().next() {
+            let name = path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let meta = fs::metadata(&path).ok();
+            let dir = meta.as_ref().is_some_and(|m| m.is_dir());
+            let size = meta.as_ref().map_or(0, |m| m.len());
+            let modified = meta.as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            let item = Item { name: name.clone(), path: path.clone(), dir, size, time: modified };
+            self.preview_icon.set_from_gicon(&icon_for(&item));
+            self.preview_icon.set_pixel_size(56);
+            self.preview_title.set_text(&name);
+
+            let kind = if dir {
+                "Folder".to_string()
+            } else {
+                let (content_type, _) = guess_type(&name);
+                gio::content_type_get_description(&content_type).to_string()
+            };
+            let detail = if dir {
+                format!("{kind} · {} items\nModified {}", fs::read_dir(&path).map_or(0, |d| d.count()), date(modified))
+            } else {
+                format!("{kind}\n{}\nModified {}", human(size), date(modified))
+            };
+            self.preview_meta.set_text(&detail);
+        } else {
+            let dir = self.dir.borrow().clone();
+            let name = dir.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Computer".to_string());
+            let item = Item { name: name.clone(), path: dir.clone(), dir: true, size: 0, time: 0 };
+            self.preview_icon.set_from_gicon(&icon_for(&item));
+            self.preview_icon.set_pixel_size(56);
+            self.preview_title.set_text(&name);
+            self.preview_meta.set_text(&format!("Current folder\n{} items\n{}", self.store.n_items(), dir.display()));
+        }
+    }
+
     fn refresh_drives(self: &Rc<Self>) {
         let list = drives();
         if *self.seen.borrow() == list {
@@ -146,7 +255,7 @@ impl Fm {
         }
         for d in &list {
             let tip = format!("{} ({})\nRight-click to eject", d.name, d.dev);
-            let b = rail_button("drive-removable-media-symbolic", &d.name, &tip);
+            let b = sidebar_button("drive-removable-media", &d.name, &tip);
             let (fm, drive) = (self.clone(), d.clone());
             b.connect_clicked(move |_| fm.open_drive(drive.clone()));
             let right = gtk::GestureClick::new();
@@ -1193,10 +1302,24 @@ fn guess_type(name: &str) -> (glib::GString, bool) {
 
 fn icon_for(item: &Item) -> gio::Icon {
     if item.dir {
-        return gio::ThemedIcon::new("folder-symbolic").upcast();
+        let name = if item.path == glib::home_dir() {
+            "user-home"
+        } else {
+            match item.name.to_ascii_lowercase().as_str() {
+                "desktop" => "user-desktop",
+                "documents" => "folder-documents",
+                "downloads" => "folder-download",
+                "music" => "folder-music",
+                "pictures" | "photos" | "screenshots" => "folder-pictures",
+                "videos" => "folder-videos",
+                "trash" => "user-trash",
+                _ => "folder",
+            }
+        };
+        return gio::ThemedIcon::new(name).upcast();
     }
     let (kind, _) = guess_type(&item.name);
-    gio::content_type_get_symbolic_icon(&kind)
+    gio::content_type_get_icon(&kind)
 }
 
 fn menu_row(label: &str, hint: &str) -> gtk::Button {
@@ -1276,18 +1399,29 @@ fn udisks(action: &str, dev: &str) -> Result<(), String> {
     }
 }
 
-fn rail_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
-    let cell = gtk::Box::new(gtk::Orientation::Vertical, 1);
-    cell.append(&gtk::Image::from_icon_name(icon));
+fn sidebar_button(icon: &str, caption: &str, tip: &str) -> gtk::Button {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.set_valign(gtk::Align::Center);
+    let image = gtk::Image::from_icon_name(icon);
+    image.set_pixel_size(19);
+    row.append(&image);
     let label = gtk::Label::builder()
         .label(caption)
+        .xalign(0.0)
+        .hexpand(true)
         .ellipsize(pango::EllipsizeMode::End)
-        .max_width_chars(6)
         .build();
-    label.add_css_class("cap");
-    cell.append(&label);
-    gtk::Button::builder().child(&cell).tooltip_text(tip).focus_on_click(false).build()
+    row.append(&label);
+    let button = gtk::Button::builder()
+        .child(&row)
+        .tooltip_text(tip)
+        .focus_on_click(false)
+        .build();
+    button.add_css_class("place-button");
+    button
 }
+
+
 
 thread_local!(static THUMBS: RefCell<HashMap<(PathBuf, i64), gdk::Texture>> = Default::default());
 
@@ -1341,10 +1475,10 @@ fn grid_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, o| {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        cell.set_size_request(88, -1);
+        cell.set_size_request(112, -1);
         cell.add_css_class("cell");
         let image = gtk::Image::new();
-        image.set_size_request(-1, 48);
+        image.set_size_request(-1, 64);
         image.set_vexpand(true);
         image.set_valign(gtk::Align::End);
         let label = gtk::Label::builder()
@@ -1367,7 +1501,7 @@ fn grid_factory() -> gtk::SignalListItemFactory {
         let item = obj.borrow::<Item>();
         let cell = li.child().unwrap();
         let image = cell.first_child().and_downcast::<gtk::Image>().unwrap();
-        show_icon(&image, &item, 40, 48);
+        show_icon(&image, &item, 52, 64);
         if item.dir { image.remove_css_class("file") } else { image.add_css_class("file") }
         cell.last_child().and_downcast::<gtk::Label>().unwrap().set_text(&item.name);
         cell.set_tooltip_text(Some(&item.name));
@@ -1448,6 +1582,362 @@ fn prompt(parent: &gtk::ApplicationWindow, title: &str, text: &str, done: impl F
 }
 
 fn build(app: &gtk::Application) {
+    let css = gtk::CssProvider::new();
+    css.load_from_data(CSS);
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().expect("no display"),
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+
+    let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let sel = gtk::MultiSelection::new(Some(store.clone()));
+    let grid = gtk::GridView::new(Some(sel.clone()), Some(grid_factory()));
+    grid.set_max_columns(4);
+    grid.set_min_columns(2);
+
+    let button = |icon: &str, tip: &str| {
+        let b = gtk::Button::from_icon_name(icon);
+        b.add_css_class("toolbar-button");
+        b.set_tooltip_text(Some(tip));
+        b.set_focus_on_click(false);
+        b
+    };
+
+    // Compact top navigation and action bar.
+    let back = button("go-previous-symbolic", "Back (Ctrl+H)");
+    let forward = button("go-next-symbolic", "Forward (Ctrl+L)");
+    let up = button("go-up-symbolic", "Parent folder (Backspace)");
+    let new = button("folder-new-symbolic", "New folder (Ctrl+Shift+N)");
+    let trash_action = button("user-trash-symbolic", "Open Trash");
+    let hidden = gtk::ToggleButton::builder()
+        .icon_name("view-reveal-symbolic")
+        .tooltip_text("Hidden files (Ctrl+Shift+H)")
+        .focus_on_click(false)
+        .build();
+    hidden.add_css_class("toolbar-button");
+
+    let path = gtk::Entry::builder()
+        .placeholder_text("Path")
+        .hexpand(true)
+        .build();
+    path.set_tooltip_text(Some("Current directory — edit and press Enter"));
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    header.add_css_class("header");
+    for widget in [
+        back.clone().upcast::<gtk::Widget>(),
+        forward.clone().upcast::<gtk::Widget>(),
+        up.clone().upcast::<gtk::Widget>(),
+        path.clone().upcast::<gtk::Widget>(),
+        new.clone().upcast::<gtk::Widget>(),
+        trash_action.clone().upcast::<gtk::Widget>(),
+        hidden.clone().upcast::<gtk::Widget>(),
+    ] {
+        header.append(&widget);
+    }
+
+    // Main file grid.
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&grid)
+        .hexpand(true)
+        .vexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+    let area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    area.add_css_class("file-area");
+    area.append(&scroll);
+
+    let status = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .hexpand(true)
+        .build();
+    status.add_css_class("dim");
+    let statusbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    statusbar.add_css_class("statusbar");
+    statusbar.append(&status);
+
+    let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    main.add_css_class("main-area");
+    main.set_hexpand(true);
+    main.set_vexpand(true);
+    main.append(&header);
+    main.append(&area);
+    main.append(&statusbar);
+
+    // Right-side Places panel, sized like a compact conversation sidebar.
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    sidebar.add_css_class("sidebar");
+    sidebar.set_size_request(236, -1);
+    sidebar.set_hexpand(false);
+
+    let title = gtk::Label::new(Some("Places"));
+    title.set_xalign(0.0);
+    title.add_css_class("sidebar-title");
+    sidebar.append(&title);
+
+    let favorites_title = gtk::Label::new(Some("FAVORITES"));
+    favorites_title.set_xalign(0.0);
+    favorites_title.add_css_class("section-label");
+    sidebar.append(&favorites_title);
+
+    use glib::{user_special_dir as xdg, UserDirectory as U};
+    let trash_dir = trash_files_dir();
+    let _ = fs::create_dir_all(&trash_dir);
+    let wanted = [
+        (Some(glib::home_dir()), "user-home", "Home"),
+        (xdg(U::Desktop), "user-desktop", "Desktop"),
+        (xdg(U::Documents), "folder-documents", "Documents"),
+        (xdg(U::Downloads), "folder-download", "Downloads"),
+        (xdg(U::Music), "folder-music", "Music"),
+        (xdg(U::Pictures), "folder-pictures", "Pictures"),
+        (xdg(U::Videos), "folder-videos", "Videos"),
+        (Some(trash_dir), "user-trash", "Trash"),
+        (Some(PathBuf::from("/")), "drive-harddisk", "Computer"),
+    ];
+
+    let mut places = Vec::new();
+    for (p, icon, caption) in wanted {
+        let Some(p) = p else { continue };
+        let b = sidebar_button(icon, caption, &p.to_string_lossy());
+        sidebar.append(&b);
+        places.push((p, b));
+    }
+
+    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let devices_title = gtk::Label::new(Some("DEVICES"));
+    devices_title.set_xalign(0.0);
+    devices_title.add_css_class("section-label");
+    sidebar.append(&devices_title);
+
+    let usb = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    sidebar.append(&usb);
+
+    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    sidebar.append(&spacer);
+
+    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let details_title = gtk::Label::new(Some("DETAILS"));
+    details_title.set_xalign(0.0);
+    details_title.add_css_class("section-label");
+    sidebar.append(&details_title);
+
+    let preview_icon = gtk::Image::new();
+    preview_icon.set_pixel_size(56);
+    let preview_title = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .max_width_chars(18)
+        .build();
+    preview_title.add_css_class("detail-title");
+    let preview_meta = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .max_width_chars(24)
+        .build();
+    preview_meta.add_css_class("detail-meta");
+
+    let preview_text = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    preview_text.set_hexpand(true);
+    preview_text.append(&preview_title);
+    preview_text.append(&preview_meta);
+    let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    preview_row.append(&preview_icon);
+    preview_row.append(&preview_text);
+    let detail_panel = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    detail_panel.add_css_class("detail-panel");
+    detail_panel.append(&preview_row);
+    sidebar.append(&detail_panel);
+
+    // The file grid and Places panel share one horizontal workspace.
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&main);
+    body.append(&sidebar);
+
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("SQFM")
+        .default_width(880)
+        .default_height(540)
+        .child(&body)
+        .build();
+
+    let fm = Rc::new(Fm {
+        win: win.clone(),
+        store,
+        sel,
+        grid: grid.clone(),
+        path,
+        status,
+        places,
+        usb,
+        area: area.clone(),
+        preview_icon,
+        preview_title,
+        preview_meta,
+        at: Cell::default(),
+        seen: RefCell::default(),
+        hidden,
+        dir: RefCell::new(glib::home_dir()),
+        history: RefCell::default(),
+        forward: RefCell::default(),
+        clip: RefCell::default(),
+        busy: Cell::new(false),
+    });
+
+    // Place and navigation actions.
+    for (p, b) in &fm.places {
+        let (f, p) = (fm.clone(), p.clone());
+        b.connect_clicked(move |_| {
+            if p == trash_files_dir() {
+                f.open_trash();
+            } else {
+                f.go(p.clone());
+            }
+        });
+    }
+    let f = fm.clone();
+    back.connect_clicked(move |_| f.back());
+    let f = fm.clone();
+    forward.connect_clicked(move |_| f.forward());
+    let f = fm.clone();
+    up.connect_clicked(move |_| f.up());
+    let f = fm.clone();
+    new.connect_clicked(move |_| f.mkdir());
+    let f = fm.clone();
+    trash_action.connect_clicked(move |_| f.open_trash());
+    let f = fm.clone();
+    fm.hidden.connect_toggled(move |_| f.load());
+
+    let (f, g) = (fm.clone(), grid.clone());
+    fm.path.connect_activate(move |e| {
+        f.go(e.text().as_str().into());
+        g.grab_focus();
+    });
+    let path_keys = gtk::EventControllerKey::new();
+    let (f, g) = (fm.clone(), grid.clone());
+    path_keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            f.path.set_text(&f.dir.borrow().to_string_lossy());
+            g.grab_focus();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    fm.path.add_controller(path_keys);
+
+    let f = fm.clone();
+    fm.sel.connect_selection_changed(move |_, _, _| f.update_preview());
+
+    let f = fm.clone();
+    grid.connect_activate(move |_, pos| {
+        let Some(o) = f.store.item(pos).and_downcast::<glib::BoxedAnyObject>() else { return };
+        let path = o.borrow::<Item>().path.clone();
+        f.open(path);
+    });
+
+    // Right click: select what is under the pointer, then show the menu.
+    let right = gtk::GestureClick::new();
+    right.set_button(gdk::BUTTON_SECONDARY);
+    right.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let f = fm.clone();
+    right.connect_pressed(move |g, _, x, y| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        let mut widget = f.area.pick(x, y, gtk::PickFlags::DEFAULT);
+        let mut hit = None;
+        while let Some(w) = widget {
+            if w.has_css_class("cell") {
+                hit = w.widget_name().parse::<u32>().ok();
+                break;
+            }
+            widget = w.parent();
+        }
+        match hit {
+            Some(i) if !f.sel.is_selected(i) => {
+                f.sel.select_item(i, true);
+            }
+            Some(_) => {}
+            None => {
+                f.sel.unselect_all();
+            }
+        }
+        f.at.set((x as i32, y as i32));
+        f.menu(hit.is_some());
+    });
+    area.add_controller(right);
+
+    let keys = gtk::EventControllerKey::new();
+    let f = fm.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        use gdk::Key as K;
+        if gtk::prelude::GtkWindowExt::focus(&f.win).is_some_and(|w| w.is::<gtk::Text>()) {
+            return glib::Propagation::Proceed;
+        }
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        if ctrl {
+            match key {
+                K::h if mods.contains(gdk::ModifierType::SHIFT_MASK) => {
+                    f.hidden.set_active(!f.hidden.is_active());
+                    return glib::Propagation::Stop;
+                }
+                K::h => { f.back(); return glib::Propagation::Stop; }
+                K::l => { f.forward(); return glib::Propagation::Stop; }
+                K::c => f.copy(false),
+                K::x => f.copy(true),
+                K::v => f.paste(),
+                K::N => f.mkdir(),
+                _ => return glib::Propagation::Proceed,
+            }
+            return glib::Propagation::Stop;
+        }
+        match key {
+            K::colon => f.command_prompt(),
+            K::j => f.move_selection(1),
+            K::k => f.move_selection(-1),
+            K::F2 => f.rename(),
+            K::F5 => f.load(),
+            K::Delete if mods.contains(gdk::ModifierType::SHIFT_MASK) => f.confirm_delete(),
+            K::Delete => f.trash(),
+            K::BackSpace => f.up(),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    win.add_controller(keys);
+
+    // X11 side buttons: button 8 = back, button 9 = forward.
+    for (button, is_back) in [(8, true), (9, false)] {
+        let mouse = gtk::GestureClick::new();
+        mouse.set_button(button);
+        let f = fm.clone();
+        mouse.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if is_back { f.back(); } else { f.forward(); }
+        });
+        win.add_controller(mouse);
+    }
+
+    fm.load();
+    fm.refresh_drives();
+    cleanup_trash(&fm);
+    let cleanup = fm.clone();
+    glib::timeout_add_seconds_local(3600, move || {
+        cleanup_trash(&cleanup);
+        glib::ControlFlow::Continue
+    });
+    let f = fm.clone();
+    glib::timeout_add_seconds_local(2, move || {
+        f.refresh_drives();
+        glib::ControlFlow::Continue
+    });
+    win.present();
+    grid.grab_focus();
+}
+
+
     let css = gtk::CssProvider::new();
     css.load_from_data(CSS);
     gtk::style_context_add_provider_for_display(
