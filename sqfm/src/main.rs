@@ -1,3 +1,13 @@
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, pango};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
+
 // Dark graphite surfaces with a compact Places sidebar.
 const CSS: &str = r#"
 * {
